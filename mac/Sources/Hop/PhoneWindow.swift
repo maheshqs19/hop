@@ -169,6 +169,18 @@ final class PhoneWindow: NSWindow {
 private func * (s: CGSize, k: CGFloat) -> CGSize { CGSize(width: s.width * k, height: s.height * k) }
 
 @MainActor
+/// How round a phone's screen corners are, as a share of the screen's short side, so the window looks like the
+/// phone in your hand. Galaxy flagships (what Hop was first tuned on) are fairly square; Pixels are rounder.
+/// The values are eyeballed from product photos: adjust them to taste.
+enum PhoneShape {
+    static func cornerFactor(model: String) -> CGFloat {
+        let m = model.lowercased()
+        if m.contains("pixel") { return m.contains("fold") ? 0.07 : 0.11 }
+        if m.contains("nothing") || m.contains("oneplus") || m.hasPrefix("cph") { return 0.095 }
+        return 0.085 // Galaxy and anything unknown
+    }
+}
+
 final class PhoneFrameView: NSView {
     private let stream: PhoneStream
     /** False in dock mode: no device or toolbar, the picture fills the window. */
@@ -237,7 +249,7 @@ final class PhoneFrameView: NSView {
 
     /// Bezel width and screen corner radius for a screen of this size.
     private func bezelWidth(_ short: CGFloat) -> CGFloat { max(6, short * 0.022) }
-    private func screenRadius(_ short: CGFloat) -> CGFloat { short * 0.085 }
+    private func screenRadius(_ short: CGFloat) -> CGFloat { short * PhoneShape.cornerFactor(model: stream.deviceName) }
 
     func idealSize(maxSize: CGSize) -> CGSize {
         let avail = CGSize(width: maxSize.width, height: maxSize.height - Self.toolbarSpace)

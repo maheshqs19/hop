@@ -2,8 +2,8 @@ import AVFoundation
 import CoreMedia
 import Foundation
 
-/// Talks to scrcpy's on-phone server directly (protocol of scrcpy 3.x), so Hop can draw the phone in its
-/// own window. Video is H.264 decoded by the Mac's hardware; audio is raw PCM; control messages carry input.
+/// Talks to scrcpy's on-phone server directly (protocol of scrcpy 3.x, and 4.x and later), so Hop can draw the
+/// phone in its own window. Video is H.264 decoded by the Mac's hardware; audio is raw PCM; control messages carry input.
 final class PhoneStream {
     struct Config {
         var serial: String
@@ -16,9 +16,15 @@ final class PhoneStream {
         var newDisplay: String? = nil
         /** No picture or sound: a quiet background connection that keeps the clipboards in sync. */
         var controlOnly = false
+
+        /// scrcpy 4.0 changed the video stream: the header lost its width and height, a "session" packet announces
+        /// each new picture size, and the config flag moved from bit 63 to bit 62.
+        var newStreamFormat: Bool { (Int(serverVersion.split(separator: ".").first ?? "") ?? 3) >= 4 }
     }
 
     var serial: String { config.serial }
+    /** The phone's model as the server reports it (e.g. "Pixel 9 Pro"), known before the first picture arrives. */
+    private(set) var deviceName = ""
 
     /// Called on the main queue.
     var onFormat: (CMVideoFormatDescription, CGSize) -> Void = { _, _ in }
@@ -124,13 +130,18 @@ final class PhoneStream {
         if config.controlOnly {
             // A single socket in this mode, which carries the device name first
             control = v
-            _ = try v.read(64)
+            deviceName = Self.name(try v.read(64))
             return
         }
         video = v
         if !config.wireless { audio = try BlockingSocket(port: port) } // no sound socket over Wi-Fi
         control = try BlockingSocket(port: port)
-        _ = try v.read(64) // device name
+        deviceName = Self.name(try v.read(64))
+    }
+
+    /// The 64-byte, zero-padded device name field.
+    private static func name(_ field: Data) -> String {
+        String(decoding: field.prefix { $0 != 0 }, as: UTF8.self)
     }
 
     // MARK: video
@@ -140,13 +151,19 @@ final class PhoneStream {
         do {
             let codec = try s.readU32()
             guard codec == 0x6832_3634 else { throw StreamError.unsupported } // "h264"
-            _ = try s.read(8) // initial width, height; the config packet carries the real ones
+            let newFormat = config.newStreamFormat
+            if !newFormat { _ = try s.read(8) } // 3.x: initial width, height; the config packet carries the real ones
+            let configFlag: UInt64 = newFormat ? 1 << 62 : 1 << 63
             while !stopped {
+                // Every packet starts with 12 bytes: 8 of timestamp and flags, 4 of size
                 let ptsFlags = try s.readU64()
                 let size = Int(try s.readU32())
+                // 4.x: a session packet (top bit set) is just those 12 bytes: flags, width, height. The picture size
+                // also arrives in the config packet that follows, so nothing else is needed from it
+                if newFormat, ptsFlags & (1 << 63) != 0 { continue }
                 guard size <= 16 << 20 else { throw StreamError.unsupported } // no frame is this big
                 let packet = try s.read(size)
-                if ptsFlags & (1 << 63) != 0 { handleConfig(packet) } else { handleFrame(packet) }
+                if ptsFlags & configFlag != 0 { handleConfig(packet) } else { handleFrame(packet) }
             }
         } catch {
             finish(stopped ? nil : "The phone screen disconnected.")
@@ -236,7 +253,8 @@ final class PhoneStream {
                 let len = Int(try s.readU32())
                 guard len <= 1 << 20 else { throw StreamError.unsupported }
                 let packet = try s.read(len)
-                if ptsFlags & (1 << 63) == 0 { player.play(packet) }
+                let configFlag: UInt64 = config.newStreamFormat ? 1 << 62 : 1 << 63
+                if ptsFlags & configFlag == 0 { player.play(packet) }
             }
         } catch {}
     }

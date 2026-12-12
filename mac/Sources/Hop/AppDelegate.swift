@@ -70,6 +70,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
             if phoneName != nil { send(files: urls) } else { stream.push(urls) }
             hud.show(urls.count == 1 ? "Sending \(urls[0].lastPathComponent)" : "Sending \(urls.count) files", style: .done, hideAfter: 1.5)
         }
+        WirelessDebug.shared.ask = { [weak self] enable in self?.server.sendJSON(["t": "adb-wifi", "enable": enable]) ?? false }
+        // After sleep, macOS may have dropped the listener and the Bluetooth signal; bring both back so the phone
+        // finds the Mac again straight away (hearing the Mac's signal makes the phone reconnect)
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.server.wake()
+                if self.nearEnabled { self.near.wake() }
+            }
+        }
         clipboard.sendOverLink = { [weak self] text in self?.server.sendJSON(["t": "clip", "text": text]) ?? false }
         clipboard.phoneIP = { [weak self] in self?.verifiedPhoneIP }
         // No preview of the text: it could be a password copied on the phone
@@ -213,7 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
             do {
                 try await mirror.start(phoneIP: verifiedPhoneIP, title: phoneName ?? "Phone", dock: dock)
             } catch Mirror.Failure.notInstalled {
-                hud.show("Needs scrcpy: brew install scrcpy", style: .info, hideAfter: 5)
+                hud.show("Needs adb: brew install android-platform-tools", style: .info, hideAfter: 5)
             } catch {
                 connectFailed()
             }
@@ -329,7 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
 
         let title = NSTextField(labelWithString: "Pair your phone with Hop")
         title.font = .systemFont(ofSize: 20, weight: .semibold)
-        let body = NSTextField(wrappingLabelWithString: "Open Hop on your Galaxy, tap Pair with Mac, and scan this code. Both devices need to be on the same Wi-Fi.")
+        let body = NSTextField(wrappingLabelWithString: "Open Hop on your phone, tap Pair with Mac, and scan this code. Both devices need to be on the same Wi-Fi.")
         body.alignment = .center
         body.textColor = .secondaryLabelColor
         body.preferredMaxLayoutWidth = 300
@@ -406,6 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
     func phoneDidDisconnect() {
         phoneStatus = nil
         ringing = false
+        WirelessDebug.shared.linkDown()
         // Near-Mac features keep going: they use Bluetooth plus USB or wireless debugging, not this link
         phoneName = nil
         refresh()
@@ -573,6 +584,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
         case "near":
             let rssi = (json["rssi"] as? NSNumber)?.intValue
             near.phoneSaid(near: json["near"] as? Bool, rssi: rssi)
+        case "adb":
+            WirelessDebug.shared.phoneReported(port: (json["port"] as? NSNumber)?.intValue, hotspot: json["hotspot"] as? Bool ?? false)
         case "near-calibrated":
             finishCalibration((json["ok"] as? Bool) == true ? (json["rssi"] as? NSNumber)?.intValue : nil)
         case "status":

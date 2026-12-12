@@ -70,6 +70,15 @@ object HopLink {
     /** The current Wi-Fi network, tracked by callback. Wi-Fi may not be the default network (mobile data can be). */
     @Volatile private var wifi: Network? = null
 
+    /** The Mac is connected through this phone's own hotspot (wireless debugging can't run then; see [AdbWifi]). */
+    @Volatile var macOnHotspot = false
+        private set
+
+    /** Runs a small job off the reading thread (e.g. answering a request from the Mac). */
+    fun launch(block: suspend () -> Unit) {
+        scope.launch { runCatching { block() } }
+    }
+
     fun init(ctx: Context) {
         if (::app.isInitialized) return
         app = ctx.applicationContext
@@ -157,18 +166,32 @@ object HopLink {
         val output = DataOutputStream(BufferedOutputStream(s.getOutputStream()))
         try {
             val phoneRandom = ByteArray(32).also { SecureRandom().nextBytes(it) }
-            Frames.write(output, JSONObject().put("t", "hi").put("v", 1).put("r", b64(phoneRandom)).toString().toByteArray())
+            // v2 adds a one-off key exchange ("e") for forward secrecy; an older Mac ignores it and answers v1
+            val ephemeral = Ephemeral()
+            Frames.write(output, JSONObject().put("t", "hi").put("v", 2).put("r", b64(phoneRandom))
+                .put("e", b64(ephemeral.publicBytes)).toString().toByteArray())
             val hi = JSONObject(String(Frames.read(input)))
             val macRandom = Base64.decode(hi.getString("r"), Base64.DEFAULT)
-            val c = SessionCrypto(pairing.key, phoneRandom, macRandom)
+            if (macRandom.size != 32) throw IOException("bad hi")
+            val macEphemeral = hi.optString("e").takeIf { it.isNotEmpty() }?.let { Base64.decode(it, Base64.DEFAULT) }
+            val v2 = macEphemeral != null
+            val c = if (macEphemeral != null) {
+                SessionCrypto.v2(pairing.key, phoneRandom, macRandom, ephemeral.publicBytes, macEphemeral, ephemeral.agree(macEphemeral))
+            } else {
+                // An older Mac. Refused once this pairing has done v2: that would be a downgrade attempt
+                if (pairing.requiresV2(app)) throw IOException("Mac answered without forward secrecy")
+                SessionCrypto.v1(pairing.key, phoneRandom, macRandom)
+            }
             crypto = c
             out = output
             writeLock.withLock { writeJson(JSONObject().put("t", "hello").put("name", deviceName())) }
             val hello = readJson(input, c) ?: throw IOException("no hello")
             if (hello.optString("t") != "hello") throw IOException("bad hello")
             if (host != pairing.host || port != pairing.port) pairing.withAddress(app, host, port)
+            if (v2) pairing.markV2(app)
+            macOnHotspot = onHotspot
             _state.value = LinkState.Connected(hello.optString("name", pairing.macName))
-            scope.launch { delay(300); PhoneStatus.report(true); NearScanner.announce() }
+            scope.launch { delay(300); PhoneStatus.report(true); NearScanner.announce(); AdbWifi.report(app, enable = false) }
             // We ping every 2 minutes and the Mac answers. A write can sit unsent in the socket buffer for many
             // minutes when the Mac is gone, so it's the missing answer that tells us the link is dead.
             s.soTimeout = 300_000
@@ -326,7 +349,7 @@ object HopLink {
     }
 
     @Suppress("DEPRECATION")
-    private suspend fun resolve(nsd: NsdManager, info: NsdServiceInfo): Pair<String, Int>? = suspendCancellableCoroutine { cont ->
+    internal suspend fun resolve(nsd: NsdManager, info: NsdServiceInfo): Pair<String, Int>? = suspendCancellableCoroutine { cont ->
         if (Build.VERSION.SDK_INT >= 34) {
             val cb = object : NsdManager.ServiceInfoCallback {
                 override fun onServiceUpdated(s: NsdServiceInfo) {

@@ -52,10 +52,11 @@ iPhone owners get AirDrop, auto-filled SMS codes and iPhone Mirroring for free. 
 ```
 
 - **Pairing:** pair once by scanning a QR code. It carries a random 32-byte key that never leaves your two devices.
-- **Encryption:** each connection derives a fresh session key (HMAC-SHA256) and encrypts every frame with AES-256-GCM. Frame counters stop anything being replayed or reordered. The full spec is in [PROTOCOL.md](PROTOCOL.md).
+- **Encryption:** each connection does a one-off P-256 key exchange and derives a fresh session key from it and the pairing key (HMAC-SHA256), then encrypts every frame with AES-256-GCM. Because the exchange keys are thrown away, a pairing key stolen later can't decrypt traffic recorded earlier (forward secrecy). Frame counters stop anything being replayed or reordered. The full spec is in [PROTOCOL.md](PROTOCOL.md).
+- **Waking up:** when the Mac wakes from sleep it restarts its listener and Bluetooth signal, and a phone that hears the Mac while disconnected reconnects at once instead of waiting out its retry delay.
 - **Near or away:** the Mac sends a small Bluetooth signal named with a token from the pairing key that changes every 5 minutes. The phone measures its strength, decides "near" or "away" itself, and tells the Mac over the encrypted link (a backup copy rides in the phone's own signed signal, which can only ever *close* the window). Fine-tune the distance with **Calibrate Distance…**.
 - **Battery:** the phone listens for the Mac in short bursts, and continuously only while the Mac is in range. The link idles with a ping every two minutes. A quiet notification keeps Hop from being put to sleep.
-- **Mirroring:** a direct client for the [scrcpy](https://github.com/Genymobile/scrcpy) server. It decodes the H.264 stream with VideoToolbox and plays raw PCM audio.
+- **Mirroring:** a direct client for the [scrcpy](https://github.com/Genymobile/scrcpy) server, a pinned copy of which ships inside Hop.app (both the 3.x and the 4.x+ stream formats are understood). It decodes the H.264 stream with VideoToolbox and plays raw PCM audio. Without a cable it uses Android's encrypted **Wireless debugging**.
 
 ## Install
 
@@ -85,12 +86,13 @@ Download both from the **[latest release](../../releases/latest)**.
 
 ### Phone on your Mac and dock mode
 These use Android's debugging bridge, so they need a one-time setup:
-1. Install the tools on the Mac:
+1. Install adb on the Mac (Hop brings its own copy of scrcpy's phone-side server):
    ```bash
-   brew install scrcpy
+   brew install android-platform-tools
    ```
-2. On the phone, turn on **Developer options → USB debugging**. Plug the phone into the Mac and accept the prompt.
-3. Choose **Show Phone Screen** (⌘M). While the cable is in, Hop also switches on wireless debugging, so after that it works over Wi-Fi or the phone's hotspot (while Hop on the phone is connected) until the phone restarts.
+2. On the phone, turn on **Developer options → USB debugging**. Plug the phone into the Mac and tick **Always allow from this computer**.
+3. Choose **Show Phone Screen** (⌘M). While the cable is in, Hop turns on Android's encrypted **Wireless debugging** and lets Hop on the phone switch it back on later. After that it works over Wi-Fi without the cable, even after the phone restarts or joins another Wi-Fi (while Hop on the phone is connected). The first time on each Wi-Fi network, the phone asks **"Allow wireless debugging on this network?"**: tap **Always allow**.
+4. On your phone's own hotspot, Wireless debugging can't run, so Hop uses the older unencrypted mode there instead. That link is private to your two devices; set it up with the cable while the Mac is on the hotspot.
 
 | In the phone window | |
 |---|---|
@@ -108,7 +110,7 @@ These use Android's debugging bridge, so they need a one-time setup:
 
 ## Build from source
 
-**Mac:** requires Xcode 16 or later (or its command-line tools).
+**Mac:** requires Xcode 16 or later (or its command-line tools). The first build downloads the pinned scrcpy-server from scrcpy's GitHub release and checks its SHA-256.
 ```bash
 cd mac
 ./build.sh            # universal, ad-hoc signed build/Hop.app
@@ -144,10 +146,10 @@ PROTOCOL.md Wire protocol
 
 - Nothing touches a server. Hop has no analytics, no crash reporting, no accounts and no cloud relay.
 - Bluetooth signals are signed with the pairing key and change identity every 5 minutes, so they can't be used to follow you, and they carry no personal data. A replayed signal alone can't open the phone window: that takes the paired phone connected over the encrypted link, and an unlocked Mac.
-- Codes, notifications, replies, calls, clipboard text and files all travel over the AES-256-GCM link. The phone window and dock mode use Android's debugging connection instead, which is private over USB but not encrypted over Wi-Fi (see Limitations).
+- Codes, notifications, replies, calls, clipboard text and files all travel over the AES-256-GCM link. The phone window and dock mode use Android's debugging connection instead: over USB, or Android's TLS-encrypted Wireless debugging over Wi-Fi. The old unencrypted wireless mode is used only on your phone's own hotspot, unless you opt in with `defaults write com.phonemod.hop allowLegacyWireless -bool true`.
 - Notifications marked secret never leave the phone; private ones show only their lock-screen version. The notch island is hidden from screen sharing and recordings.
 - Only the phone's real dialer can show a call. Phone clipboard changes are announced on the Mac and marked so clipboard managers don't keep them.
-- The phone window and clipboard use wireless debugging only at the address the encrypted link vouches for; otherwise only the USB cable.
+- The phone window and clipboard use wireless debugging only at the address the encrypted link vouches for; otherwise only the USB cable. Hop only switches Wireless debugging on when your paired Mac asks over the encrypted link, and never if you've turned USB debugging off.
 - From texts and notifications, **only the extracted code** (plus the sender's name) is sent, and only to your paired Mac.
 - Shares always ask before sending, so another app can't quietly push links or files to your Mac. Hop never sends its own private files.
 - Files received on the Mac get macOS's download quarantine, so Gatekeeper checks anything runnable before it opens.
@@ -159,13 +161,13 @@ PROTOCOL.md Wire protocol
 
 - Both devices must be on the same Wi-Fi (or the Mac on the phone's hotspot). Many guest and hotel networks block devices from seeing each other.
 - Codes that only appear inside app notifications are hidden by Android 15+ unless they also come by SMS.
-- The phone window needs USB debugging, and wireless use has to be re-enabled with the cable after each phone restart. Android's legacy wireless debugging isn't encrypted, so on untrusted networks prefer the cable or your phone's hotspot.
+- The phone window needs USB debugging and one cable connection to set up. Wireless debugging needs Android 11+ (Hop needs 12+ anyway) and Wi-Fi; Android asks once per network.
 - Bluetooth distance is approximate; use **Calibrate Distance…** to suit your desk.
-- Phone-shaped window styling is tuned for Galaxy phones, but any Android 12+ phone works.
+- The phone window's corner shape is matched to Galaxy and Pixel phones (by model name); others get the Galaxy look.
 
 ## Credits
 
-Screen mirroring uses the on-phone server from [scrcpy](https://github.com/Genymobile/scrcpy) by Genymobile (Apache 2.0). It's installed separately through Homebrew, not bundled.
+Screen mirroring uses the on-phone server from [scrcpy](https://github.com/Genymobile/scrcpy) by Genymobile (Apache 2.0). An unmodified copy of `scrcpy-server` is bundled in Hop.app with its licence (`Contents/Resources/scrcpy-LICENSE.txt`).
 
 ## License
 

@@ -1,4 +1,4 @@
-# Hop protocol (v1)
+# Hop protocol (v2)
 
 Galaxy phone <-> Mac over the local network. No cloud, no accounts.
 
@@ -17,9 +17,20 @@ The phone finds it with NsdManager, falling back to the ip/port from the QR code
 Every frame is `[u32 big-endian length][payload]`, payload at most 1 MiB.
 
 ## Handshake
-1. phone -> mac, plaintext JSON: `{"t":"hi","v":1,"r":"<base64 32 random bytes>"}`
-2. mac -> phone, plaintext JSON: `{"t":"hi","v":1,"r":"<base64 32 random bytes>"}`
-3. Both derive `session = HMAC-SHA256(pairingKey, "hop-v1" || phoneR || macR)`.
+v2 (forward secrecy, Hop 1.2+):
+1. phone -> mac, plaintext JSON: `{"t":"hi","v":2,"r":"<base64 32 random bytes>","e":"<base64 phoneE>"}`
+2. mac -> phone, plaintext JSON: `{"t":"hi","v":2,"r":"<base64 32 random bytes>","e":"<base64 macE>"}`
+3. `phoneE`/`macE` are one-off P-256 public keys, 65-byte uncompressed points (`04 || X || Y`, CryptoKit's
+   `x963Representation`). Both sides reject points that aren't on the curve. `shared` = the 32-byte ECDH X coordinate.
+4. Both derive `session = HMAC-SHA256(pairingKey, "hop-v2" || phoneR || macR || phoneE || macE || shared)`.
+
+The ephemeral private keys are discarded after the handshake, so a pairing key stolen later can't decrypt recorded
+sessions. The pairing key still keys the HMAC, so only the paired devices arrive at the same session key.
+
+v1 (Hop 1.1 and older): no `"e"`, and `session = HMAC-SHA256(pairingKey, "hop-v1" || phoneR || macR)`.
+A v1 peer ignores `"e"` and answers v1, so mixed versions still connect. Once a pairing has completed a v2 handshake,
+both sides refuse v1 for that pairing (stripping `"e"` from the plaintext hello would otherwise force a downgrade).
+Re-pairing clears this.
 
 From then on each payload is `nonce(12) || AES-256-GCM(session, plaintext) || tag(16)`.
 Nonce = 4-byte sender prefix (phone 1, mac 2) + 8-byte big-endian counter starting at 0.
@@ -46,6 +57,19 @@ Phone -> Mac:
 - `{"t":"notif","id":"<key>","app":"WhatsApp","pkg":"com.whatsapp","title":"…","text":"…","reply":true,"icon":"<base64 PNG 64px>"}` and `{"t":"notif-gone","id":"<key>"}`.
 - `{"t":"call","state":"ringing"|"active"|"ended","id":"<key>","name":"…","detail":"…"}` (only from the default dialer).
 
+### Added in 1.2 (type 0)
+Phone -> Mac:
+- `{"t":"adb","port":37099,"hotspot":false}`: where Android's encrypted Wireless debugging listens (port 0: off or
+  unknown), and whether the Mac is on the phone's own hotspot (Wireless debugging can't run there). Sent on connect
+  and in reply to `adb-wifi`.
+
+Mac -> phone:
+- `{"t":"adb-wifi","enable":true|false}`: report the above; with `enable`, first switch Wireless debugging on if it's
+  off (only if USB debugging is on and the Mac granted Hop WRITE_SECURE_SETTINGS over USB). The Mac only connects to
+  the port at the address of this encrypted link. The legacy unencrypted `adb tcpip 5555` is used only on the phone's
+  own hotspot, or if the user opts in on the Mac (`defaults write com.phonemod.hop allowLegacyWireless -bool true`).
+
+### 1.1
 Mac -> phone:
 - `{"t":"clip","text":"…"}`: universal clipboard (concealed/transient copies are never sent).
 - `{"t":"notif-reply","id":"<key>","text":"…"}`, `{"t":"notif-dismiss","id":"<key>"}`, `{"t":"notif-open","id":"<key>"}`.

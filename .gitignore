@@ -3,6 +3,7 @@
 # Mac
 mac/.build/
 mac/build/
+mac/vendor/
 *.xcodeproj/
 .swiftpm/
 

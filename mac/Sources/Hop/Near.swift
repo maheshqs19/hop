@@ -76,6 +76,16 @@ final class NearSensor: NSObject, CBCentralManagerDelegate, CBPeripheralManagerD
         set(.far)
     }
 
+    /// After the Mac wakes: send the Bluetooth signal and listen again from scratch, in case macOS dropped them.
+    /// Hearing the Mac's signal is also what makes the phone reconnect the Hop link right away.
+    func wake() {
+        guard central != nil else { return }
+        advertisedWindow = -1
+        advertise()
+        scanningWithDuplicates = nil
+        scan()
+    }
+
     // MARK: Bluetooth
 
     nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {

@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import Network
 
@@ -35,9 +36,15 @@ final class HopServer {
         let params = NWParameters.tcp
         let l = (try? NWListener(using: params, on: Self.port)) ?? (try! NWListener(using: params))
         l.service = NWListener.Service(name: serviceName, type: "_hop._tcp")
-        l.stateUpdateHandler = { [weak self] state in
+        l.stateUpdateHandler = { [weak self, weak l] state in
             Task { @MainActor in
-                if case .ready = state, let p = self?.listener?.port?.rawValue { self?.boundPort = p }
+                guard let self, let l, self.listener === l else { return }
+                switch state {
+                case .ready: if let p = l.port?.rawValue { self.boundPort = p }
+                // Sleep or a network change can kill the listener; without this the phone could never reconnect
+                case .failed: self.restartListener(after: 2)
+                default: break
+                }
             }
         }
         l.newConnectionHandler = { [weak self] conn in
@@ -57,15 +64,30 @@ final class HopServer {
     private func accept(_ conn: NWConnection) {
         // Anyone on the Wi-Fi can connect; don't let a flood of strangers crowd out the phone
         guard pending < 4 else { conn.cancel(); return }
-        let s = Session(conn: conn, pairingKey: pairing.key, server: self)
+        let s = Session(conn: conn, pairingKey: pairing.key, requireV2: PairingKey.requiresV2(pairing), server: self)
         s.start()
     }
 
+    /// Starts listening again if macOS dropped the listener (after sleep or a network change).
+    func wake() {
+        if listener?.state != .ready { restartListener() }
+    }
+
+    private func restartListener(after delay: Double = 0) {
+        listener?.cancel()
+        listener = nil
+        Task { @MainActor in
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            if self.listener == nil { self.start() }
+        }
+    }
+
     // Session callbacks
-    fileprivate func sessionAuthenticated(_ s: Session, name: String) {
+    fileprivate func sessionAuthenticated(_ s: Session, name: String, v2: Bool) {
         if let old = session, old !== s { old.close() }
         session = s
         phoneAddress = s.remoteIP
+        if v2 { PairingKey.markV2(pairing) }
         delegate?.phoneDidConnect(name: name)
     }
 
@@ -101,6 +123,8 @@ final class HopServer {
 private final class Session {
     private let conn: NWConnection
     private let pairingKey: Data
+    /** This pairing has already used forward secrecy, so the v1 handshake is refused. */
+    private let requireV2: Bool
     private weak var server: HopServer?
     private var crypto: SessionCrypto?
     private var sendChain: Task<Void, Never>?
@@ -120,9 +144,10 @@ private final class Session {
     private var fileRemaining: Int64 = 0
     private var fileHandle: FileHandle?
 
-    init(conn: NWConnection, pairingKey: Data, server: HopServer) {
+    init(conn: NWConnection, pairingKey: Data, requireV2: Bool, server: HopServer) {
         self.conn = conn
         self.pairingKey = pairingKey
+        self.requireV2 = requireV2
         self.server = server
     }
 
@@ -163,8 +188,26 @@ private final class Session {
             guard hi?["t"] as? String == "hi", let r = hi?["r"] as? String, let phoneRandom = Data(base64Encoded: r), phoneRandom.count == 32
             else { throw HopError.badHandshake }
             let macRandom = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
-            try await writeFrame(try JSONSerialization.data(withJSONObject: ["t": "hi", "v": 1, "r": macRandom.base64EncodedString()]))
-            crypto = SessionCrypto(pairingKey: pairingKey, phoneRandom: phoneRandom, macRandom: macRandom)
+            // v2: the phone sent a one-off P-256 public key, so answer with ours and mix the shared secret in
+            let phoneEphemeral = (hi?["e"] as? String).flatMap { Data(base64Encoded: $0) }
+            let v2 = phoneEphemeral != nil
+            if let phoneEphemeral {
+                // Rejects anything that isn't a valid point on the curve
+                let theirs = try P256.KeyAgreement.PublicKey(x963Representation: phoneEphemeral)
+                let mine = P256.KeyAgreement.PrivateKey()
+                let shared = try mine.sharedSecretFromKeyAgreement(with: theirs).withUnsafeBytes { Data($0) }
+                let macEphemeral = mine.publicKey.x963Representation
+                try await writeFrame(try JSONSerialization.data(withJSONObject: [
+                    "t": "hi", "v": 2, "r": macRandom.base64EncodedString(), "e": macEphemeral.base64EncodedString(),
+                ]))
+                crypto = SessionCrypto(pairingKey: pairingKey, phoneRandom: phoneRandom, macRandom: macRandom,
+                                       phoneEphemeral: phoneEphemeral, macEphemeral: macEphemeral, sharedSecret: shared)
+            } else {
+                // An older phone app. Refused once this pairing has done v2: that would be a downgrade attempt
+                guard !requireV2 else { throw HopError.badHandshake }
+                try await writeFrame(try JSONSerialization.data(withJSONObject: ["t": "hi", "v": 1, "r": macRandom.base64EncodedString()]))
+                crypto = SessionCrypto(pairingKey: pairingKey, phoneRandom: phoneRandom, macRandom: macRandom)
+            }
 
             let hello = try await readMessage()
             guard hello.0 == 0, let obj = try JSONSerialization.jsonObject(with: hello.1) as? [String: Any], obj["t"] as? String == "hello"
@@ -172,7 +215,7 @@ private final class Session {
             try await sendJSON(["t": "hello", "name": Host.current().localizedName ?? "Mac"])
             phoneName = obj["name"] as? String ?? "Phone"
             server?.pending -= 1
-            server?.sessionAuthenticated(self, name: phoneName!)
+            server?.sessionAuthenticated(self, name: phoneName!, v2: v2)
 
             while !closed {
                 let (type, body) = try await readMessage()

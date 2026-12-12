@@ -32,6 +32,12 @@ enum PairingKey {
         FileManager.default.createFile(atPath: file.path, contents: try? JSONEncoder().encode(s), attributes: [.posixPermissions: 0o600])
         return s
     }
+
+    /// Once the paired phone has connected with forward secrecy (v2), the older handshake is refused for this
+    /// pairing, so nobody on the network can strip the key exchange out of the handshake to force v1.
+    /// Keyed by the pairing's service id, so making a new pairing starts fresh.
+    static func requiresV2(_ s: Stored) -> Bool { UserDefaults.standard.bool(forKey: "requireV2-\(s.serviceId)") }
+    static func markV2(_ s: Stored) { UserDefaults.standard.set(true, forKey: "requireV2-\(s.serviceId)") }
 }
 
 /// Per-connection AES-GCM with strictly increasing counters in each direction.
@@ -43,10 +49,22 @@ struct SessionCrypto {
     private var sendCounter: UInt64 = 0
     private var recvCounter: UInt64 = 0
 
+    /// v1: session key from the pairing key and both randoms. Anyone who later learns the pairing key can
+    /// decrypt recorded v1 sessions, so it's only used with a phone that hasn't been updated yet.
     init(pairingKey: Data, phoneRandom: Data, macRandom: Data) {
         var material = Data("hop-v1".utf8)
         material.append(phoneRandom)
         material.append(macRandom)
+        let mac = HMAC<SHA256>.authenticationCode(for: material, using: SymmetricKey(data: pairingKey))
+        key = SymmetricKey(data: Data(mac))
+    }
+
+    /// v2 (forward secrecy): also mixes in a one-off P-256 key exchange. The ephemeral private keys are thrown away
+    /// after the handshake, so a pairing key stolen later can't decrypt sessions recorded earlier. The pairing key
+    /// still keys the HMAC, so only the paired phone can arrive at the same session key.
+    init(pairingKey: Data, phoneRandom: Data, macRandom: Data, phoneEphemeral: Data, macEphemeral: Data, sharedSecret: Data) {
+        var material = Data("hop-v2".utf8)
+        for part in [phoneRandom, macRandom, phoneEphemeral, macEphemeral, sharedSecret] { material.append(part) }
         let mac = HMAC<SHA256>.authenticationCode(for: material, using: SymmetricKey(data: pairingKey))
         key = SymmetricKey(data: Data(mac))
     }

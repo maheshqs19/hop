@@ -156,6 +156,7 @@ object NearScanner {
     private var key: ByteArray? = null
     private val samples = ArrayDeque<Pair<Long, Int>>()
     private var lastHeard = 0L
+    private var lastPoke = 0L
     private var pendingSince = 0L
     @Volatile var near = false
         private set
@@ -228,6 +229,12 @@ object NearScanner {
         val ok = name in names
         if (!ok) return
         lastHeard = SystemClock.elapsedRealtime()
+        // The Mac is right here but the link is down (e.g. it just woke from sleep): retry now instead of waiting
+        // out the back-off, which can grow to five minutes
+        if (HopLink.state.value !is LinkState.Connected && lastHeard - lastPoke > 15_000) {
+            lastPoke = lastHeard
+            HopLink.poke()
+        }
         samples.addLast(lastHeard to r.rssi)
         evaluate()
     }

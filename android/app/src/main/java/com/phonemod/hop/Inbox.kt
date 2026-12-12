@@ -46,6 +46,9 @@ class Inbox(private val ctx: Context) {
                     "call-decline" -> NotifBridge.decline(ctx)
                     "ring" -> Ringer.ring(ctx)
                     "ring-stop" -> Ringer.stop(ctx)
+                    // The paired Mac wants the phone window without a cable: switch encrypted wireless debugging on
+                    // if allowed ("enable"), and say where it listens
+                    "adb-wifi" -> HopLink.launch { AdbWifi.report(ctx, enable = msg.optBoolean("enable", false)) }
                     "near-calibrate" -> {
                         val r = NearScanner.calibrate(ctx)
                         HopLink.sendNow(JSONObject().put("t", "near-calibrated").put("ok", r != null).put("rssi", r ?: 0))

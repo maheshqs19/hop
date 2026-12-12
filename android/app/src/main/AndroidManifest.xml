@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -16,6 +17,11 @@
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <!-- Find my phone -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Only to switch Android's encrypted Wireless debugging back on when the paired Mac asks (after a restart or a
+         Wi-Fi change). Apps can't get this by themselves: the Mac grants it once over USB with `pm grant`. -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
     <!-- Keeps the near-Mac signal and the "lying on the Mac" sensor running, with a quiet notification -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
