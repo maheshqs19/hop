@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>The Continuity your Android phone never had.</b><br>
-  Bring your Android phone near your Mac and it appears on screen. Notifications and calls in the notch, one shared clipboard, files and codes.<br>
+  Bring your Android phone near your Mac and it appears on screen. Notifications and calls as banners on your Mac, one shared clipboard, files and codes.<br>
   It connects directly over your Wi-Fi, hotspot or cable, and its link is encrypted end to end. No cloud, no account, no tracking.
 </p>
 
@@ -27,9 +27,9 @@ iPhone owners get AirDrop, auto-filled SMS codes and iPhone Mirroring for free. 
 
 | | |
 |---|---|
-| 📱 **Bring it near, it's on your Mac** | Set the phone beside your Mac and it springs onto the screen in a slim phone window (with a hover toolbar: close, back, home, recents). Walk away and it tucks back into the notch. The phone's own screen goes dark while you use it, like iPhone Mirroring. |
-| 🔔 **Notifications in the notch** | Phone notifications slide out of the notch with the app's icon. **Reply** from the Mac, **dismiss** them, or **click** one to open that chat on the phone, right inside the phone window. |
-| 📞 **Calls** | An incoming call shows the caller in the notch with **Answer** and **Decline**. You still talk on the phone. |
+| 📱 **Bring it near, it's on your Mac** | Set the phone beside your Mac and it springs onto the screen in a slim phone window (with a hover toolbar: close, back, home, recents). Walk away and it tucks away again. The phone's own screen goes dark while you use it, like iPhone Mirroring. |
+| 🔔 **Notifications on your Mac** | Phone notifications slide in at the top-right, like macOS banners, with the app's icon. **Reply** from the Mac, **dismiss** them, or **click** one to open that chat on the phone, right inside the phone window. |
+| 📞 **Calls** | An incoming call shows the caller in a banner with **Answer** and **Decline**. You still talk on the phone. |
 | 📋 **One clipboard** | Copy on one device, paste on the other. Passwords (copies password managers mark private) are never synced. |
 | 🔑 **Codes, instantly** | A verification code arrives by text and it's **already on your Mac's clipboard**. Press ⌘V. It clears itself after 2 minutes. |
 | 🖥 **Dock mode** | ⌘D opens a full Android desktop (taskbar, app windows) in a resizable Mac window that can go full screen. Your phone stays free to use. |
@@ -83,7 +83,7 @@ Download both from the **[latest release](../../releases/latest)**.
 1. Download `Hop-android.apk` on the phone and install it. You'll need to allow installs from your browser or file manager.
 2. Open Hop → **Pair with Mac**, then on the Mac choose **Hop menu → Pair Phone…** and scan the code.
 3. Under **Set up**, turn on:
-   - **Codes & notifications to Mac:** shows notifications in the notch and catches codes from apps. If Android says it's a **restricted setting**, open **Settings → Apps → Hop → ⋮ → Allow restricted settings** first. A switch lets you keep notifications off if you only want codes.
+   - **Codes & notifications to Mac:** shows notifications on the Mac and catches codes from apps. If Android says it's a **restricted setting**, open **Settings → Apps → Hop → ⋮ → Allow restricted settings** first. A switch lets you keep notifications off if you only want codes.
    - **Codes from SMS:** Android 15+ hides codes inside notifications from other apps, so Hop reads incoming texts instead. It looks only for the code, and only the code is sent.
    - **Near your Mac:** the private Bluetooth signal (Android calls it "Nearby devices").
    - **Calls on Mac**, **Alerts from Mac** and the **Quick Settings tile** are optional.
@@ -147,7 +147,7 @@ The same build can run on GitHub Actions (`.github/workflows/`), started by hand
 
 ### Project layout
 ```
-mac/        Swift package: menu-bar app, link server, near sensor, island, clipboard sync, phone window
+mac/        Swift package: menu-bar app, link server, near sensor, banners, clipboard sync, phone window
 android/    Kotlin + Jetpack Compose app: link, near signals, notifications/calls bridge, codes, share targets
 art/        Icon source (SVG)
 PROTOCOL.md Wire protocol
@@ -158,7 +158,7 @@ PROTOCOL.md Wire protocol
 - Nothing touches a server. Hop has no analytics, no crash reporting, no accounts and no cloud relay.
 - Bluetooth signals are signed with the pairing key and change identity every 5 minutes, so they can't be used to follow you, and they carry no personal data. A replayed signal alone can't open the phone window: that takes the paired phone connected over the encrypted link, and an unlocked Mac.
 - Codes, notifications, replies, calls, clipboard text and files all travel over the AES-256-GCM link. The phone window and dock mode use Android's debugging connection instead: over USB, or Android's TLS-encrypted Wireless debugging over Wi-Fi. The old unencrypted wireless mode is used only on your phone's own hotspot, unless you opt in with `defaults write com.phonemod.hop allowLegacyWireless -bool true`.
-- Notifications marked secret never leave the phone; private ones show only their lock-screen version. The notch island is hidden from screen sharing and recordings.
+- Notifications marked secret never leave the phone; private ones show only their lock-screen version. Hop's banners are hidden from screen sharing and recordings.
 - Only the phone's real dialer can show a call. Phone clipboard changes are announced on the Mac and marked so clipboard managers don't keep them.
 - The phone window and clipboard use wireless debugging only at the address the encrypted link vouches for; otherwise only the USB cable. Hop only switches Wireless debugging on when your paired Mac asks over the encrypted link, and never if you've turned USB debugging off.
 - From texts and notifications, **only the extracted code** (plus the sender's name) is sent, and only to your paired Mac.

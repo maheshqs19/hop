@@ -159,7 +159,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (listenerOn) {
                     var notifyMac by remember { mutableStateOf(NotifBridge.enabled(this@MainActivity)) }
-                    ToggleRow("Show notifications on Mac", "Messages and alerts appear in the island at the top of your Mac's screen.", notifyMac) {
+                    ToggleRow("Show notifications on Mac", "Messages and alerts appear as banners at the top-right of your Mac's screen.", notifyMac) {
                         notifyMac = it
                         NotifBridge.setEnabled(this@MainActivity, it)
                     }

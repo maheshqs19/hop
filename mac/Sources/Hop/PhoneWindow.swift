@@ -135,7 +135,7 @@ final class PhoneWindow: NSWindow {
         stream.decoder?.stop()
         stream.stop()
         guard presented, isVisible else { finishClose(); return }
-        // Shrink back into the island at the top of the screen
+        // Shrink back into the banner corner at the top-right of the screen
         let a = ConnectHUD.anchor
         let end = NSRect(x: a.x - frame.width * 0.08, y: a.y - frame.height * 0.08, width: frame.width * 0.16, height: frame.height * 0.16)
         NSAnimationContext.runAnimationGroup({ ctx in
@@ -154,7 +154,7 @@ final class PhoneWindow: NSWindow {
         onClose()
     }
 
-    /// Grows the window out of the island at the top of the screen once there's a picture to show.
+    /// Grows the window out of the banner corner (top-right) once there's a picture to show.
     private func present() {
         presented = true
         let visible = (screen ?? NSScreen.main)?.visibleFrame ?? .zero

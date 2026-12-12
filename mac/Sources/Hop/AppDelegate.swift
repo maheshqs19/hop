@@ -551,7 +551,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
         refresh()
     }
 
-    /// Clicking a notification in the island: the phone opens what it points to (the chat, the email…), and the
+    /// Clicking a notification banner: the phone opens what it points to (the chat, the email…), and the
     /// phone window opens on the Mac with that app in front.
     private func openNotification(id: String, package: String?) {
         server.sendJSON(["t": "notif-open", "id": id])

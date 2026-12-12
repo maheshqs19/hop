@@ -27,6 +27,18 @@ Two batches: **security and robustness** (first), then **new features** (below).
 - **Per-model window shape.** Corner rounding follows the model scrcpy reports (Pixel rounder than Galaxy).
   Values are eyeballed: tune them in `PhoneShape` (`PhoneWindow.swift`).
 
+## Banners instead of the notch
+
+All of Hop's on-screen messages (connection status, phone notifications with reply, incoming calls, codes, results)
+now appear as **macOS-style banners at the top-right** of the screen you're using, just below the menu bar, instead of
+an "island" at the notch. They work the same on external monitors and MacBook screens.
+- Frosted card (`NSVisualEffectView`), follows Light and Dark mode, hairline edge (green while a call rings).
+- Slides in from the right; swipe right with two fingers to dismiss; click a status message to dismiss it.
+- The phone window grows out of, and shrinks back into, that top-right corner.
+- Still hidden from screen sharing and recordings.
+- Files: `ConnectHUD.swift` (rewritten; same API, so nothing else changed), `BannerCards.swift` (was `IslandCards.swift`).
+- Not updated: the project website (`docs/index.html`) and the promo video script (`promo/promo.swift`) still show the notch.
+
 ## New features
 
 | Feature | Mac | Phone | Needs |
@@ -85,3 +97,5 @@ New features:
 15. Toggle Phone Do Not Disturb; tap Ring my Mac on the phone.
 16. Turn on Lock Mac When Phone Leaves, walk away with the phone: the Mac locks about 5 seconds after "away".
 17. Ask Phone for Hotspot: the phone shows a notification that opens hotspot settings.
+18. Banners: on your monitor, check they appear top-right in Light and Dark mode; swipe one away; reply to a phone
+    notification from its banner.

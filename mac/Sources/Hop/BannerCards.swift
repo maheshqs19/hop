@@ -1,9 +1,10 @@
 import AppKit
 
-/// A phone notification inside the island: app icon, app name, title and text, with Reply and Dismiss.
+/// A phone notification banner (top-right, like macOS's own): app icon, app name, title and text, with Reply and Dismiss.
+/// Uses system colours, so it follows Light and Dark mode.
 @MainActor
 final class NotificationCard: NSView, NSTextFieldDelegate {
-    static let width: CGFloat = 420
+    static let width: CGFloat = 360
     static let height: CGFloat = 74
 
     var onReply: (String) -> Void = { _ in }
@@ -33,13 +34,13 @@ final class NotificationCard: NSView, NSTextFieldDelegate {
         icon.layer?.masksToBounds = true
         app.stringValue = appName.uppercased()
         app.font = .systemFont(ofSize: 10, weight: .semibold)
-        app.textColor = NSColor(white: 1, alpha: 0.5)
+        app.textColor = .secondaryLabelColor
         title.stringValue = titleText.isEmpty ? appName : titleText
         title.font = .systemFont(ofSize: 13, weight: .semibold)
-        title.textColor = .white
+        title.textColor = .labelColor
         text.stringValue = body
         text.font = .systemFont(ofSize: 12)
-        text.textColor = NSColor(white: 1, alpha: 0.75)
+        text.textColor = .secondaryLabelColor
         [app, title, text].forEach { $0.lineBreakMode = .byTruncatingTail; $0.maximumNumberOfLines = 1 }
         replyButton.isHidden = !canReply
         replyButton.onTap = { [weak self] in self?.startReply() }
@@ -48,8 +49,8 @@ final class NotificationCard: NSView, NSTextFieldDelegate {
         field.font = .systemFont(ofSize: 12)
         field.isBordered = false
         field.drawsBackground = true
-        field.backgroundColor = NSColor(white: 1, alpha: 0.12)
-        field.textColor = .white
+        field.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08)
+        field.textColor = .labelColor
         field.focusRingType = .none
         field.wantsLayer = true
         field.layer?.cornerRadius = 8
@@ -107,7 +108,7 @@ final class NotificationCard: NSView, NSTextFieldDelegate {
     }
 }
 
-/// An incoming call inside the island: who's calling, with round Decline and Answer buttons.
+/// An incoming call banner: who's calling, with round Decline and Answer buttons.
 @MainActor
 final class CallCard: NSView {
     static let width: CGFloat = 400
@@ -130,10 +131,10 @@ final class CallCard: NSView {
         badge.addSymbolEffect(.pulse)
         name.stringValue = caller.isEmpty ? "Incoming call" : caller
         name.font = .systemFont(ofSize: 14, weight: .semibold)
-        name.textColor = .white
+        name.textColor = .labelColor
         detail.stringValue = info.isEmpty ? "Incoming call" : info
         detail.font = .systemFont(ofSize: 12)
-        detail.textColor = NSColor(white: 1, alpha: 0.65)
+        detail.textColor = .secondaryLabelColor
         [name, detail].forEach { $0.lineBreakMode = .byTruncatingTail; $0.maximumNumberOfLines = 1 }
         decline.onTap = { [weak self] in self?.onDecline() }
         answer.onTap = { [weak self] in self?.onAnswer() }
@@ -154,7 +155,8 @@ final class CallCard: NSView {
     }
 }
 
-/// A round button with an SF Symbol, used inside the island.
+/// A round button with an SF Symbol, used in the banners. Coloured ones (Answer, Decline) keep a white symbol;
+/// plain ones use a soft grey that follows Light and Dark mode.
 @MainActor
 final class PillButton: NSView {
     var onTap: () -> Void = {}
@@ -166,16 +168,27 @@ final class PillButton: NSView {
         super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
         wantsLayer = true
         layer?.cornerRadius = size / 2
-        layer?.backgroundColor = (tint ?? NSColor(white: 1, alpha: 0.14)).cgColor
         image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
         image.symbolConfiguration = .init(pointSize: size * 0.42, weight: .semibold)
-        image.contentTintColor = .white
+        image.contentTintColor = tint == nil ? .labelColor : .white
         toolTip = tip
         addSubview(image)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        updateBackground()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBackground()
+    }
+
+    private func updateBackground() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = (tint ?? NSColor.labelColor.withAlphaComponent(0.1)).cgColor
+        }
+    }
 
     override func layout() {
         super.layout()

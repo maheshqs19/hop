@@ -140,7 +140,7 @@ class StopRingReceiver : BroadcastReceiver() {
 }
 
 /**
- * Phone notifications and incoming calls, shown in the island on the Mac. Replies, dismissals and
+ * Phone notifications and incoming calls, shown as banners on the Mac. Replies, dismissals and
  * answer/decline come back from the Mac and are carried out here.
  */
 object NotifBridge {

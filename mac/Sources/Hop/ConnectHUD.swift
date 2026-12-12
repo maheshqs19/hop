@@ -1,26 +1,37 @@
 import AppKit
 
-/// An iPhone-style "island" at the top centre of the screen. It says what the phone connection is doing
-/// (connecting, connected, moved away, what went wrong), shows the phone's notifications (with reply) and
-/// incoming calls (answer or decline). On a MacBook with a notch it grows out of the notch and shrinks back
-/// into it; elsewhere it drops in just below the top edge.
+/// Hop's on-screen messages, styled and placed like macOS notification banners: a frosted card at the top-right
+/// of the screen you're using, just below the menu bar. It says what the phone connection is doing (connecting,
+/// connected, moved away, what went wrong), shows the phone's notifications (with reply) and incoming calls
+/// (answer or decline). It slides in from the right; swipe it away with two fingers, or click a status message.
+/// It follows Light and Dark mode, and stays out of screen sharing and recordings.
 @MainActor
 final class ConnectHUD {
     enum Style { case working, done, info }
     private enum Mode: Equatable { case status, notification(String), call }
 
-    private var panel: IslandPanel?
-    private let island = IslandView()
+    /// Banner size and placement, close to the system's own notification banners.
+    static let bannerWidth: CGFloat = 360
+    private static let margin: CGFloat = 12
+    private static let topGap: CGFloat = 10
+
+    private var panel: BannerPanel?
+    private let banner = BannerView()
     private var hideTask: Task<Void, Never>?
     private var mode = Mode.status
     private var hovering = false
 
+    init() {
+        banner.onSwipeAway = { [weak self] in self?.dismissByUser() }
+        banner.onClickStatus = { [weak self] in self?.hide() }
+    }
+
     func show(_ text: String, style: Style, hideAfter: TimeInterval? = nil) {
-        // A ringing call keeps the island until it's answered, declined or over
+        // A ringing call keeps its banner until it's answered, declined or over
         if mode == .call, panel?.isVisible == true { return }
         mode = .status
-        island.set(text: text, style: style)
-        present(width: island.preferredWidth, interactive: false, hideAfter: hideAfter)
+        banner.set(text: text, style: style)
+        present(width: banner.preferredWidth, interactive: false, hideAfter: hideAfter)
     }
 
     /// A phone notification, with Reply when the app allows it. Stays while hovered or replying.
@@ -43,8 +54,8 @@ final class ConnectHUD {
             if inside { hideTask?.cancel() } else if !card.replying { scheduleHide(after: 3) }
         }
         card.onReplying = { [weak self] in self?.hideTask?.cancel(); self?.panel?.makeKey() }
-        island.setCard(card, height: NotificationCard.height, theme: .accent)
-        present(width: NotificationCard.width, interactive: true, hideAfter: 6)
+        banner.setCard(card, height: NotificationCard.height, theme: .normal)
+        present(width: Self.bannerWidth, interactive: true, hideAfter: 6)
     }
 
     /// Takes the notification away if it's still showing (it was opened or dismissed on the phone).
@@ -57,14 +68,20 @@ final class ConnectHUD {
         let card = CallCard(name: name, detail: detail)
         card.onAnswer = { [weak self] in onAnswer(); self?.callEnded("Answered on your phone") }
         card.onDecline = { [weak self] in onDecline(); self?.callEnded("Declined") }
-        island.setCard(card, height: CallCard.height, theme: .call)
-        present(width: CallCard.width, interactive: true, hideAfter: nil)
+        banner.setCard(card, height: CallCard.height, theme: .call)
+        present(width: Self.bannerWidth, interactive: true, hideAfter: nil)
     }
 
     func callEnded(_ text: String? = nil) {
         guard mode == .call else { return }
         mode = .status
         if let text { show(text, style: .info, hideAfter: 1.5) } else { hide() }
+    }
+
+    /// Swiped away: a ringing call stays on the phone, so just tidy the banner away.
+    private func dismissByUser() {
+        if mode == .call { mode = .status }
+        hide()
     }
 
     private func scheduleHide(after seconds: TimeInterval) {
@@ -80,24 +97,29 @@ final class ConnectHUD {
         hideTask?.cancel()
         let panel = self.panel ?? makePanel()
         panel.interactive = interactive
-        panel.ignoresMouseEvents = !interactive
-        let expanded = Self.frame(width: width, height: island.contentHeight, expanded: true)
+        panel.ignoresMouseEvents = false // status banners can be clicked or swiped away too
+        let target = Self.frame(width: width, height: banner.contentHeight)
         if !panel.isVisible {
-            panel.setFrame(Self.frame(width: 0, height: 0, expanded: false), display: false)
-            panel.alphaValue = Self.notch == nil ? 0 : 1 // from the notch it simply grows; elsewhere it fades in
-            island.contentAlpha = 0
+            // Slides in from the right edge, like a system banner
+            panel.setFrame(target.offsetBy(dx: target.width * 0.35 + Self.margin, dy: 0), display: false)
+            panel.alphaValue = 0
             panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.38
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1.0)
+                panel.animator().setFrame(target, display: true)
+                panel.animator().alphaValue = 1
+            }
+        } else {
+            // Already showing: change to the new content's size in place
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrame(target, display: true)
+                panel.animator().alphaValue = 1
+            }
         }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.5
-            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 1.15, 0.35, 1.0) // springy, like the island
-            panel.animator().setFrame(expanded, display: true)
-            panel.animator().alphaValue = 1
-        }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.25
-            island.animator().contentAlpha = 1
-        }
+        panel.invalidateShadow()
         if let hideAfter { scheduleHide(after: hideAfter) }
     }
 
@@ -107,62 +129,44 @@ final class ConnectHUD {
         if mode != .call { mode = .status }
         guard let panel, panel.isVisible else { return }
         panel.ignoresMouseEvents = true
+        let out = panel.frame.offsetBy(dx: panel.frame.width * 0.35 + Self.margin, dy: 0)
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.35
-            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1)
-            panel.animator().setFrame(Self.frame(width: 0, height: 0, expanded: false), display: true)
-            island.animator().contentAlpha = 0
-            if Self.notch == nil { panel.animator().alphaValue = 0 }
+            ctx.duration = 0.28
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.8, 0.6)
+            panel.animator().setFrame(out, display: true)
+            panel.animator().alphaValue = 0
         }, completionHandler: { [weak panel] in
             Task { @MainActor in panel?.orderOut(nil) }
         })
     }
 
-    /// Where the phone window grows out of and shrinks back into: the island.
+    /// Where the phone window grows out of and shrinks back into: the banner corner, top-right.
     static var anchor: CGPoint {
-        let f = (NSScreen.main ?? NSScreen.screens[0]).frame
-        return CGPoint(x: f.midX, y: f.maxY - 30)
+        let v = screen.visibleFrame
+        return CGPoint(x: v.maxX - margin - bannerWidth / 2, y: v.maxY - topGap - 30)
     }
 
     // MARK: geometry
 
+    /// The screen you're working on (the one with the active window and menu bar).
     private static var screen: NSScreen { NSScreen.main ?? NSScreen.screens[0] }
 
-    /// The notch's size, if this screen has one.
-    private static var notch: CGSize? {
-        let s = screen
-        guard s.safeAreaInsets.top > 0, let left = s.auxiliaryTopLeftArea, let right = s.auxiliaryTopRightArea else { return nil }
-        return CGSize(width: s.frame.width - left.width - right.width, height: s.safeAreaInsets.top)
+    /// Top-right of the screen, just below the menu bar, where macOS shows its own banners.
+    private static func frame(width: CGFloat, height: CGFloat) -> NSRect {
+        let v = screen.visibleFrame
+        return NSRect(x: v.maxX - width - margin, y: v.maxY - height - topGap, width: width, height: height)
     }
 
-    private static func frame(width: CGFloat, height: CGFloat, expanded: Bool) -> NSRect {
-        let f = screen.frame
-        let notch = notch
-        let top = notch?.height ?? 0       // the part hidden behind the notch
-        let w: CGFloat, h: CGFloat
-        if expanded {
-            w = max(width, (notch?.width ?? 0) + 40)
-            h = top + height
-        } else {
-            w = notch?.width ?? 120
-            h = notch?.height ?? 8
-        }
-        let y = notch == nil && expanded ? f.maxY - h - 8 : f.maxY - h // without a notch, float just below the top
-        return NSRect(x: f.midX - w / 2, y: y, width: w, height: h)
-    }
-
-    private func makePanel() -> IslandPanel {
-        let p = IslandPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        p.level = .statusBar // above the menu bar, so it can sit in the notch
+    private func makePanel() -> BannerPanel {
+        let p = BannerPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.level = .statusBar // above ordinary windows, like system banners
         p.isOpaque = false
         p.backgroundColor = .clear
-        p.hasShadow = false
+        p.hasShadow = true
         p.ignoresMouseEvents = true
         p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
-        p.appearance = NSAppearance(named: .darkAqua)
         p.sharingType = .none // notifications, codes and callers stay out of screen shares and recordings
-        island.flushTop = Self.notch != nil
-        p.contentView = island
+        p.contentView = banner
         panel = p
         return p
     }
@@ -170,113 +174,97 @@ final class ConnectHUD {
 
 /// Can take keyboard focus (for typing a reply) without bringing Hop to the front.
 @MainActor
-private final class IslandPanel: NSPanel {
+private final class BannerPanel: NSPanel {
     var interactive = false
     override var canBecomeKey: Bool { interactive }
 }
 
-/// The black pill itself: icon, message and a spinner or tick, laid out along its bottom edge.
+/// The banner itself: a frosted, rounded card holding either a status line (icon, message, spinner or tick)
+/// or a richer card (a notification or a call).
 @MainActor
-private final class IslandView: NSView {
-    enum Theme { case accent, green, call }
-    /** Height of the visible part below the notch. */
-    private(set) var contentHeight: CGFloat = 40
+private final class BannerView: NSView {
+    enum Theme { case normal, call }
+    static let cornerRadius: CGFloat = 16
+    /** Height of the current content. */
+    private(set) var contentHeight: CGFloat = 52
+    var onSwipeAway: () -> Void = {}
+    var onClickStatus: () -> Void = {}
+
+    private let background = NSVisualEffectView()
     private var card: NSView?
-    var flushTop = true { didSet { needsLayout = true } }
     private let icon = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private let spinner = Spinner()
     private let tick = NSImageView()
-    /** The message's natural width, measured once per message (the label's own frame gets squeezed while animating). */
+    private var theme = Theme.normal
+    /** The message's natural width, measured once per message. */
     private var textWidth: CGFloat = 0
-
-    @objc dynamic var contentAlpha: CGFloat = 1 {
-        didSet { ([icon, label, spinner, tick] + [card].compactMap { $0 }).forEach { $0.alphaValue = contentAlpha } }
-    }
-
-    override static func defaultAnimation(forKey key: NSAnimatablePropertyKey) -> Any? {
-        key == "contentAlpha" ? CABasicAnimation() : super.defaultAnimation(forKey: key)
-    }
-
-    /// Hop's colours, from the app icon.
-    private static let accent = [NSColor(srgbRed: 0.54, green: 0.36, blue: 1, alpha: 1), NSColor(srgbRed: 0.24, green: 0.42, blue: 1, alpha: 1),
-                                 NSColor(srgbRed: 0, green: 0.78, blue: 1, alpha: 1)]
-    /** A soft wash of colour across the black, and a thin glowing edge that sweeps round while connecting. */
-    private let wash = CAGradientLayer()
-    private let edge = CALayer()
-    private let edgeShape = CAShapeLayer()
-    private let sweep = CAGradientLayer()
+    private var swipe: CGFloat = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.black.cgColor
-        layer?.masksToBounds = true
-        wash.type = .radial
-        wash.startPoint = CGPoint(x: 0.1, y: 0.0)
-        wash.endPoint = CGPoint(x: 1.0, y: 1.6)
-        layer?.addSublayer(wash)
-        sweep.type = .conic
-        sweep.startPoint = CGPoint(x: 0.5, y: 0.5)
-        sweep.endPoint = CGPoint(x: 0.5, y: 0)
-        edge.addSublayer(sweep)
-        edgeShape.fillColor = nil
-        edgeShape.strokeColor = NSColor.white.cgColor
-        edgeShape.lineWidth = 1.6
-        edge.mask = edgeShape
-        layer?.addSublayer(edge)
-        setColors(Self.accent)
+        background.material = .popover
+        background.blendingMode = .behindWindow
+        background.state = .active
+        background.wantsLayer = true
+        background.layer?.cornerRadius = Self.cornerRadius
+        background.layer?.cornerCurve = .continuous
+        background.layer?.masksToBounds = true
+        background.layer?.borderWidth = 0.5
+        addSubview(background)
         icon.image = NSApp.applicationIconImage
         icon.imageScaling = .scaleProportionallyUpOrDown
         label.font = .systemFont(ofSize: 13, weight: .semibold)
-        label.textColor = .white
+        label.textColor = .labelColor
         label.lineBreakMode = .byTruncatingTail
         tick.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)
         tick.symbolConfiguration = .init(pointSize: 16, weight: .semibold)
         tick.contentTintColor = .systemGreen
-        [icon, label, spinner, tick].forEach(addSubview)
+        [icon, label, spinner, tick].forEach(background.addSubview)
+        updateBorder()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBorder()
+    }
+
+    /// A hairline edge like the system's banners; green while a call is ringing.
+    private func updateBorder() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let color: NSColor = theme == .call ? .systemGreen.withAlphaComponent(0.7) : .separatorColor
+            background.layer?.borderColor = color.cgColor
+        }
+    }
 
     /// Replaces the status line with a richer card (a notification or a call).
     func setCard(_ view: NSView, height: CGFloat, theme: Theme) {
         card?.removeFromSuperview()
         card = view
         contentHeight = height
-        addSubview(view)
+        self.theme = theme
+        background.addSubview(view)
         [icon, label, spinner, tick].forEach { $0.isHidden = true }
-        setColors(theme == .call ? Self.green : Self.accent)
-        sweep.removeAnimation(forKey: "spin")
-        if theme == .call { spinEdge(duration: 1.4) }
         icon.layer?.removeAnimation(forKey: "breathe")
+        updateBorder()
         needsLayout = true
-    }
-
-    private static let green = [NSColor.systemGreen, NSColor(srgbRed: 0.2, green: 0.9, blue: 0.6, alpha: 1), NSColor.systemGreen]
-
-    private func spinEdge(duration: CFTimeInterval) {
-        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-        spin.fromValue = 0
-        spin.toValue = -2 * Double.pi
-        spin.duration = duration
-        spin.repeatCount = .infinity
-        sweep.add(spin, forKey: "spin")
     }
 
     func set(text: String, style: ConnectHUD.Style) {
         card?.removeFromSuperview()
         card = nil
-        contentHeight = 40
+        contentHeight = 52
+        theme = .normal
+        updateBorder()
         [icon, label].forEach { $0.isHidden = false }
         label.stringValue = text
         textWidth = ceil((text as NSString).size(withAttributes: [.font: label.font!]).width) + 4
-        // Connecting: the edge sweeps round. Connected: it settles into green. Otherwise: Hop's colours, still.
-        setColors(style == .done ? Self.green : Self.accent)
-        sweep.removeAnimation(forKey: "spin")
-        if style == .working { spinEdge(duration: 2.2) }
         icon.layer?.removeAnimation(forKey: "breathe")
         if style == .working {
+            // The app icon breathes gently while something's in progress
             let breathe = CABasicAnimation(keyPath: "opacity")
             breathe.fromValue = 1
             breathe.toValue = 0.55
@@ -291,61 +279,60 @@ private final class IslandView: NSView {
         needsLayout = true
     }
 
-    private func setColors(_ c: [NSColor]) {
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(0.4)
-        sweep.colors = (c + [c[0]]).map(\.cgColor)
-        wash.colors = [c[0].withAlphaComponent(0.28).cgColor, c[1].withAlphaComponent(0.08).cgColor, NSColor.clear.cgColor]
-        CATransaction.commit()
+    /// Fits the message, between a compact pill and a full banner.
+    var preferredWidth: CGFloat {
+        let accessory: CGFloat = spinner.isHidden && tick.isHidden ? 0 : 28
+        return min(ConnectHUD.bannerWidth, max(200, 14 + 28 + 10 + textWidth + accessory + 16))
     }
-
-    var preferredWidth: CGFloat { 22 + 22 + 10 + min(textWidth, 320) + 10 + 18 + 22 }
 
     override func layout() {
         super.layout()
-        let h = contentHeight
-        // Rounded at the bottom; flush with the top edge when hanging from the notch
-        layer?.cornerRadius = min(bounds.height, min(h, 44)) / 2
-        layer?.maskedCorners = flushTop ? [.layerMinXMinYCorner, .layerMaxXMinYCorner] : [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        wash.frame = bounds
-        edge.frame = bounds
-        // The conic gradient spins, so it must cover the pill at every angle
-        let d = hypot(bounds.width, bounds.height)
-        sweep.frame = CGRect(x: bounds.midX - d / 2, y: bounds.midY - d / 2, width: d, height: d)
-        edgeShape.frame = bounds
-        edgeShape.path = edgePath()
-        CATransaction.commit()
-        card?.frame = NSRect(x: 0, y: 0, width: bounds.width, height: h)
-        let textW = min(textWidth, 320, max(0, bounds.width - 96))
-        let contentW = 22 + 10 + textW + 10 + 18
-        var x = (bounds.width - contentW) / 2
-        let mid = h / 2
-        icon.frame = NSRect(x: x, y: mid - 11, width: 22, height: 22); x += 32
-        label.frame = NSRect(x: x, y: mid - 9, width: textW, height: 18); x += textW + 10
-        spinner.frame = NSRect(x: x, y: mid - 8, width: 16, height: 16)
-        tick.frame = NSRect(x: x - 1, y: mid - 9, width: 18, height: 18)
+        background.frame = bounds
+        card?.frame = NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
+        let h = bounds.height
+        let hasAccessory = !(spinner.isHidden && tick.isHidden)
+        let x: CGFloat = 14
+        icon.frame = NSRect(x: x, y: (h - 28) / 2, width: 28, height: 28)
+        let labelX = x + 28 + 10
+        let right: CGFloat = hasAccessory ? 16 + 18 + 10 : 16
+        label.frame = NSRect(x: labelX, y: (h - 18) / 2, width: max(0, bounds.width - labelX - right), height: 18)
+        spinner.frame = NSRect(x: bounds.width - 16 - 16, y: (h - 16) / 2, width: 16, height: 16)
+        tick.frame = NSRect(x: bounds.width - 16 - 18, y: (h - 18) / 2, width: 18, height: 18)
     }
 
-    /// The glowing edge: around the whole pill, or only the sides and bottom when it hangs from the notch.
-    private func edgePath() -> CGPath {
-        let inset = edgeShape.lineWidth / 2
-        let b = bounds.insetBy(dx: inset, dy: inset)
-        let r = min(min(contentHeight, 44) / 2, b.height / 2) - inset
-        guard flushTop else { return CGPath(roundedRect: b, cornerWidth: r, cornerHeight: r, transform: nil) }
-        let p = CGMutablePath()
-        p.move(to: CGPoint(x: b.minX, y: bounds.maxY))
-        p.addLine(to: CGPoint(x: b.minX, y: b.minY + r))
-        p.addArc(tangent1End: CGPoint(x: b.minX, y: b.minY), tangent2End: CGPoint(x: b.minX + r, y: b.minY), radius: r)
-        p.addLine(to: CGPoint(x: b.maxX - r, y: b.minY))
-        p.addArc(tangent1End: CGPoint(x: b.maxX, y: b.minY), tangent2End: CGPoint(x: b.maxX, y: b.minY + r), radius: r)
-        p.addLine(to: CGPoint(x: b.maxX, y: bounds.maxY))
-        return p
+    // MARK: dismissing
+
+    /// A two-finger swipe to the right sends the banner away, as with system notifications.
+    override func scrollWheel(with event: NSEvent) {
+        guard event.hasPreciseScrollingDeltas else { super.scrollWheel(with: event); return }
+        if event.phase == .began { swipe = 0 }
+        // How far the fingers moved to the right, whichever way "natural scrolling" is set
+        swipe += event.isDirectionInvertedFromDevice ? event.scrollingDeltaX : -event.scrollingDeltaX
+        if swipe > 40 {
+            swipe = 0
+            onSwipeAway()
+        }
+        if event.phase == .ended || event.phase == .cancelled { swipe = 0 }
     }
+
+    /// A status message is one piece: clicks and swipes anywhere on it come here. A notification or call card
+    /// keeps its own buttons, reply field and click-to-open.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard card == nil else { return super.hitTest(point) }
+        return frame.contains(point) ? self : nil
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+
+    /// Clicking a status message (not a notification or call card) puts it away.
+    override func mouseUp(with event: NSEvent) {
+        if card == nil { onClickStatus() }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// A small white spinning arc (the system spinner is too dark on the black island).
+/// A small spinning arc in the label colour (adapts to Light and Dark mode).
 @MainActor
 private final class Spinner: NSView {
     private let arc = CAShapeLayer()
@@ -353,7 +340,6 @@ private final class Spinner: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        arc.strokeColor = NSColor.white.cgColor
         arc.fillColor = nil
         arc.lineWidth = 2
         arc.lineCap = .round
@@ -365,9 +351,19 @@ private final class Spinner: NSView {
         spin.duration = 0.9
         spin.repeatCount = .infinity
         arc.add(spin, forKey: "spin")
+        updateColor()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColor()
+    }
+
+    private func updateColor() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { arc.strokeColor = NSColor.secondaryLabelColor.cgColor }
+    }
 
     override func layout() {
         super.layout()
