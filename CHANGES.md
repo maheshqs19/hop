@@ -1,6 +1,7 @@
-# Hop 1.2 (proposed): security and robustness
+# Changes from Hop 1.1.0
 
-Built on Hop 1.1.0. Update **both** apps together (see "Mixed versions" below).
+Two batches: **security and robustness** (first), then **new features** (below). Update **both** apps together
+(see "Mixed versions"). Before releasing, bump the version (`./release.sh 1.3.0` does both apps).
 
 ## Security
 - **Forward secrecy on the Hop link.** Each connection now does a one-off P-256 key exchange (CryptoKit on the Mac,
@@ -26,13 +27,36 @@ Built on Hop 1.1.0. Update **both** apps together (see "Mixed versions" below).
 - **Per-model window shape.** Corner rounding follows the model scrcpy reports (Pixel rounder than Galaxy).
   Values are eyeballed: tune them in `PhoneShape` (`PhoneWindow.swift`).
 
+## New features
+
+| Feature | Mac | Phone | Needs |
+|---|---|---|---|
+| Screenshot handoff | `AppDelegate` (files with `kind`) | `Photos.kt` | Photos permission; "Send new screenshots" on |
+| Recent photos menu | Menu → Recent Photos on Phone | `Photos.kt` | Photos permission |
+| Image clipboard | `ClipboardSync` | `Inbox.kt` (FileProvider), `Handoff.kt` (tile) | Universal Clipboard on; phone→Mac via the tile |
+| Phone camera window + Take Photo | `PhoneCamera.swift`, `Capture.swift` (FrameDecoder) | (scrcpy server) | Android 12+, USB or wireless debugging |
+| Record phone screen | `Mirror.startRecording`, `Capture.swift` (Recorder) | — | Phone window open; saved to Movies |
+| Now playing + controls | Menu section, `PhoneMediaKeys` | `Features.kt` MediaBridge | Notification access |
+| Media keys → phone | `PhoneMediaKeys` (off by default) | — | Menu → Media Keys Control Phone |
+| Type on phone | `KeyboardPanel.swift` (⌘K) | (scrcpy server) | USB or wireless debugging |
+| Send SMS from Mac | `SMSCompose` | `Features.kt` SmsSender | "Send texts from Mac" (SMS permission) |
+| Phone Do Not Disturb | Menu toggle | `Features.kt` DndBridge | Notification access |
+| Find My Mac | `MacRinger` | Ring my Mac button | Connected |
+| Lock Mac when phone leaves | `lockIfLeaving`, `MacLock` | — | Show Phone When It's Near on |
+| Ask phone for hotspot | `NearSensor.requestHotspot` (Bluetooth) | `Near.kt`, HotspotPrompt | Near your Mac on the phone |
+
+Not built (needs things Hop doesn't have): a system webcam for Zoom/FaceTime (paid Apple developer account for a
+camera extension), switching the hotspot on by itself (Android forbids it), phone→Mac images without the tile
+(Android blocks background clipboard reads).
+
 ## Mixed versions
 - New Mac + old phone app (or the reverse): the link still connects (v1) until the first v2 connection. After that,
   an old app on either side is refused for that pairing. Re-pair to undo.
 - The phone window over Wi-Fi needs both apps updated (the Mac no longer falls back to unencrypted adb on normal Wi-Fi).
 
 ## Not verified here
-Neither app could be compiled in the environment where these changes were written (no Xcode or Android SDK). The
+Neither app could be compiled in the environment where these changes were written (no Xcode or Android SDK); expect a
+few small compile fixes. All source files pass a bracket-balance check. The
 key exchange was tested for interoperability: a Java port of the phone code against a CryptoKit-equivalent Mac side,
 25 handshakes, with invalid public keys rejected. The bundled server download and checksum check were tested. Please
 build and run through this checklist:
@@ -46,3 +70,18 @@ build and run through this checklist:
 5. Restart the phone, wait for Hop to reconnect, press ⌘M without a cable: the window should still open.
 6. Sleep the Mac for a few minutes, wake it: the phone should reconnect within about 15 seconds.
 7. Copy text on the phone: it should arrive on the Mac (clipboard over Wireless debugging).
+
+New features:
+
+8. Allow Photos on the phone, take a screenshot: it should appear in the Mac's Downloads within a few seconds.
+   Open Hop's menu → Recent Photos on Phone → click one.
+9. Copy an image on the Mac (⌃⇧⌘4 then drag, or Copy Image in Safari), paste in a phone chat. Copy an image on the
+   phone, tap the tile, paste on the Mac.
+10. Hop menu → Phone Camera; press Space (Take Photo), then Switch Camera.
+11. Show the phone screen, Record Phone Screen, do something, Stop: the MP4 in Movies should play in QuickTime.
+12. Play music on the phone: the menu shows it; Pause / Next work. Try Media Keys Control Phone with the play key.
+13. ⌘K (Type on Phone), type into a phone text field.
+14. Allow "Send texts from Mac", send yourself a text from the Mac.
+15. Toggle Phone Do Not Disturb; tap Ring my Mac on the phone.
+16. Turn on Lock Mac When Phone Leaves, walk away with the phone: the Mac locks about 5 seconds after "away".
+17. Ask Phone for Hotspot: the phone shows a notification that opens hotspot settings.

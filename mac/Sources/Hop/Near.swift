@@ -30,6 +30,9 @@ final class NearSensor: NSObject, CBCentralManagerDelegate, CBPeripheralManagerD
     private var central: CBCentralManager?
     private var peripheral: CBPeripheralManager?
     private var advertisedWindow: Int64 = -1
+    /** Until when the Mac's signal asks the phone for its hotspot (it can't reach the phone over a network then). */
+    private var hotspotUntil: Date?
+    private var advertisedHotspot = false
     /** The phone's verdict over the encrypted Hop link (can open or close), and when it last said so. */
     private var phoneVerdict: (near: Bool, at: Date)?
     /** When the phone's Bluetooth packets last said "away". Packets can be recorded and replayed, so they only close. */
@@ -121,17 +124,31 @@ final class NearSensor: NSObject, CBCentralManagerDelegate, CBPeripheralManagerD
     private func advertise() {
         guard let peripheral, peripheral.state == .poweredOn else { return }
         let window = Int64(Date().timeIntervalSince1970) / 300
-        guard window != advertisedWindow else { return }
+        let hotspot = hotspotUntil.map { Date() < $0 } ?? false
+        if !hotspot { hotspotUntil = nil }
+        guard window != advertisedWindow || hotspot != advertisedHotspot else { return }
         advertisedWindow = window
+        advertisedHotspot = hotspot
         peripheral.stopAdvertising()
-        peripheral.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [Self.macService],
-                                     CBAdvertisementDataLocalNameKey: Self.macName(key: key, window: window)])
+        // While asking for the hotspot, the name comes from a different label; the phone still counts it as the Mac
+        let name = Self.macName(key: key, window: window, label: hotspot ? "hop-mac-hs" : "hop-mac")
+        peripheral.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [Self.macService], CBAdvertisementDataLocalNameKey: name])
+    }
+
+    /// Asks the paired phone (over Bluetooth) to turn on its hotspot: for a minute, the phone shows a notification
+    /// that opens its hotspot settings. Returns false if Bluetooth isn't running on the Mac.
+    @discardableResult
+    func requestHotspot() -> Bool {
+        guard let peripheral, peripheral.state == .poweredOn else { return false }
+        hotspotUntil = Date().addingTimeInterval(60)
+        advertise()
+        return true
     }
 
     /// "H" plus the first 6 hex digits of the Mac's token, the same as NearScanner.macName on the phone.
     /// Short enough to fit in one Bluetooth packet beside the service ID (longer names get cut off).
-    static func macName(key: Data, window: Int64) -> String {
-        "H" + token(key: key, label: "hop-mac", window: window).map { String(format: "%02x", $0) }.joined().prefix(6)
+    static func macName(key: Data, window: Int64, label: String = "hop-mac") -> String {
+        "H" + token(key: key, label: label, window: window).map { String(format: "%02x", $0) }.joined().prefix(6)
     }
 
     /// The phone's verdict over the Hop link: instant, and authenticated by the link's encryption.

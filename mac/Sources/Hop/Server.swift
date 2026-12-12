@@ -8,7 +8,8 @@ protocol ServerDelegate: AnyObject {
     func phoneDidConnect(name: String)
     func phoneDidDisconnect()
     func received(json: [String: Any])
-    func fileStarted(name: String, size: Int64) -> FileHandle?
+    /** `info` is the whole announcement, e.g. "clip" (for the clipboard) or "kind" ("screenshot", "photo"). */
+    func fileStarted(name: String, size: Int64, info: [String: Any]) -> FileHandle?
     func fileFinished(name: String, handle: FileHandle)
     func fileAborted(handle: FileHandle)
 }
@@ -112,9 +113,10 @@ final class HopServer {
         return true
     }
 
-    func sendFile(_ url: URL, progress: @escaping @MainActor (Double) -> Void = { _ in }) -> Bool {
+    /// `extra` adds fields to the announcement, e.g. `["clip": true]` to put an image on the phone's clipboard.
+    func sendFile(_ url: URL, extra: [String: Any] = [:], progress: @escaping @MainActor (Double) -> Void = { _ in }) -> Bool {
         guard let s = session else { return false }
-        s.enqueue { try await s.sendFile(url, progress: progress) }
+        s.enqueue { try await s.sendFile(url, extra: extra, progress: progress) }
         return true
     }
 }
@@ -229,7 +231,7 @@ private final class Session {
                     guard fileRemaining <= 0 else { throw HopError.badFrame }
                     fileName = (obj["name"] as? String).map { ($0 as NSString).lastPathComponent } ?? "file"
                     fileRemaining = (obj["size"] as? NSNumber)?.int64Value ?? 0
-                    fileHandle = server?.delegate?.fileStarted(name: fileName, size: fileRemaining)
+                    fileHandle = server?.delegate?.fileStarted(name: fileName, size: fileRemaining, info: obj)
                     if fileRemaining == 0 { finishFile() }
                 default:
                     server?.delegate?.received(json: obj)
@@ -266,9 +268,11 @@ private final class Session {
         try await writeEncrypted(Msg.json(obj))
     }
 
-    func sendFile(_ url: URL, progress: @escaping @MainActor (Double) -> Void) async throws {
+    func sendFile(_ url: URL, extra: [String: Any] = [:], progress: @escaping @MainActor (Double) -> Void) async throws {
         let size = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
-        try await sendJSON(["t": "file", "name": url.lastPathComponent, "size": size, "mime": "application/octet-stream"])
+        var announce: [String: Any] = ["t": "file", "name": url.lastPathComponent, "size": size, "mime": "application/octet-stream"]
+        announce.merge(extra) { _, new in new }
+        try await sendJSON(announce)
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var sent: Int64 = 0

@@ -21,6 +21,7 @@ class HopApp : Application() {
         super.onCreate()
         HopLink.init(this)
         Ringer.restoreIfInterrupted(this)
+        PhotoWatcher.start(this)
     }
 }
 
@@ -69,11 +70,16 @@ class OtpListener : NotificationListenerService() {
         HopLink.init(this)
         HopLink.poke()
         NotifBridge.listener = this
+        MediaBridge.start(this)
+        DndBridge.report(this)
     }
 
     override fun onListenerDisconnected() {
         if (NotifBridge.listener === this) NotifBridge.listener = null
+        MediaBridge.stop()
     }
+
+    override fun onInterruptionFilterChanged(interruptionFilter: Int) = DndBridge.report(this)
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) = NotifBridge.removed(this, sbn)
 

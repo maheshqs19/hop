@@ -16,6 +16,10 @@ final class PhoneStream {
         var newDisplay: String? = nil
         /** No picture or sound: a quiet background connection that keeps the clipboards in sync. */
         var controlOnly = false
+        /** "back" or "front": stream that camera instead of the screen (Android 12+). */
+        var camera: String? = nil
+        /** Sound comes over USB only (raw audio is 1.5 Mbps), and never with the camera. */
+        var hasAudio: Bool { !wireless && !controlOnly && camera == nil }
 
         /// scrcpy 4.0 changed the video stream: the header lost its width and height, a "session" packet announces
         /// each new picture size, and the config flag moved from bit 63 to bit 62.
@@ -25,6 +29,19 @@ final class PhoneStream {
     var serial: String { config.serial }
     /** The phone's model as the server reports it (e.g. "Pixel 9 Pro"), known before the first picture arrives. */
     private(set) var deviceName = ""
+
+    // Taps on the video, used from the stream's own thread: a screen recording and a decoder for still photos
+    private let tapLock = NSLock()
+    private var _recorder: Recorder?
+    private var _decoder: FrameDecoder?
+    var recorder: Recorder? {
+        get { tapLock.lock(); defer { tapLock.unlock() }; return _recorder }
+        set { tapLock.lock(); _recorder = newValue; tapLock.unlock() }
+    }
+    var decoder: FrameDecoder? {
+        get { tapLock.lock(); defer { tapLock.unlock() }; return _decoder }
+        set { tapLock.lock(); _decoder = newValue; tapLock.unlock() }
+    }
 
     /// Called on the main queue.
     var onFormat: (CMVideoFormatDescription, CGSize) -> Void = { _, _ in }
@@ -100,6 +117,11 @@ final class PhoneStream {
         let options: [String]
         if config.controlOnly {
             options = ["video=false", "audio=false", "stay_awake=false", "power_off_on_close=false"]
+        } else if let facing = config.camera {
+            // The phone's camera instead of its screen; the screen stays on and usable
+            options = ["video_source=camera", "camera_facing=\(facing)", "max_size=1920", "max_fps=30",
+                       "video_bit_rate=\(config.wireless ? 4_000_000 : 12_000_000)", "audio=false",
+                       "stay_awake=false", "power_off_on_close=false"]
         } else {
             // Over Wi-Fi (often shared and busy) a smaller, steadier stream feels faster than a sharp, stuttering one,
             // and uncompressed sound alone is 1.5 Mbps, so it stays on the phone (which is right beside the Mac)
@@ -134,7 +156,7 @@ final class PhoneStream {
             return
         }
         video = v
-        if !config.wireless { audio = try BlockingSocket(port: port) } // no sound socket over Wi-Fi
+        if config.hasAudio { audio = try BlockingSocket(port: port) } // no sound socket over Wi-Fi or with the camera
         control = try BlockingSocket(port: port)
         deviceName = Self.name(try v.read(64))
     }
@@ -154,6 +176,8 @@ final class PhoneStream {
             let newFormat = config.newStreamFormat
             if !newFormat { _ = try s.read(8) } // 3.x: initial width, height; the config packet carries the real ones
             let configFlag: UInt64 = newFormat ? 1 << 62 : 1 << 63
+            // The timestamp (microseconds) is what's left below the flag bits
+            let ptsMask: UInt64 = newFormat ? (1 << 61) - 1 : (1 << 62) - 1
             while !stopped {
                 // Every packet starts with 12 bytes: 8 of timestamp and flags, 4 of size
                 let ptsFlags = try s.readU64()
@@ -163,7 +187,7 @@ final class PhoneStream {
                 if newFormat, ptsFlags & (1 << 63) != 0 { continue }
                 guard size <= 16 << 20 else { throw StreamError.unsupported } // no frame is this big
                 let packet = try s.read(size)
-                if ptsFlags & configFlag != 0 { handleConfig(packet) } else { handleFrame(packet) }
+                if ptsFlags & configFlag != 0 { handleConfig(packet) } else { handleFrame(packet, pts: ptsFlags & ptsMask) }
             }
         } catch {
             finish(stopped ? nil : "The phone screen disconnected.")
@@ -191,11 +215,14 @@ final class PhoneStream {
         DispatchQueue.main.async { self.onFormat(desc, size) }
     }
 
-    private func handleFrame(_ data: Data) {
+    private func handleFrame(_ data: Data, pts: UInt64) {
         guard let format else { return }
         // Annex B start codes -> 4-byte lengths, which is what Core Media expects
         var avcc = Data()
-        for nal in Self.splitAnnexB(data) {
+        let nals = Self.splitAnnexB(data)
+        // An IDR picture (NAL type 5) can be decoded on its own: recordings start there
+        let keyFrame = nals.contains { ($0.first ?? 0) & 0x1f == 5 }
+        for nal in nals {
             var len = UInt32(nal.count).bigEndian
             avcc.append(Data(bytes: &len, count: 4))
             avcc.append(nal)
@@ -218,6 +245,8 @@ final class PhoneStream {
             CFDictionarySetValue(dict, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
                                  Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
         }
+        recorder?.append(sample, pts: pts, keyFrame: keyFrame)
+        decoder?.decode(sample)
         DispatchQueue.main.async { self.onFrame(sample) }
     }
 
@@ -352,6 +381,10 @@ final class PhoneStream {
     }
 
     func expandNotifications() { send(Data([5])) }
+
+    /// Asks the phone to restart its video encoder, which sends a full picture straight away (a still screen
+    /// otherwise sends one only every 10 seconds). Used when a recording starts.
+    func resetVideo() { send(Data([17])) }
     /// Turns the phone's own display off or on; mirroring keeps working either way.
     func setDisplay(on: Bool) { send(Data([10, on ? 1 : 0])) }
 

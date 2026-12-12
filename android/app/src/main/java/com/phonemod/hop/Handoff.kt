@@ -117,7 +117,8 @@ abstract class HandoffActivity : ComponentActivity() {
     /** Only content from other apps: never file:// paths or Hop's own files, which Hop itself could read. */
     protected fun allowed(uri: Uri) = uri.scheme == "content" && uri.authority?.startsWith(packageName) != true
 
-    protected suspend fun sendUris(uris: List<Uri>): String? {
+    /** [meta] is passed along with each file, e.g. "clip" to put an image on the Mac's clipboard instead of in Downloads. */
+    protected suspend fun sendUris(uris: List<Uri>, meta: Map<String, Any> = emptyMap()): String? {
         if (uris.any { !allowed(it) }) return fail("That item can't be shared, so nothing was sent.")
         if (!HopLink.awaitConnected()) return notFound()
         uris.forEachIndexed { i, uri ->
@@ -134,8 +135,9 @@ abstract class HandoffActivity : ComponentActivity() {
             sending(if (uris.size > 1) "${i + 1} of ${uris.size}: $name" else name)
             val stream = contentResolver.openInputStream(uri) ?: return fail("Couldn't open $name.")
             val mime = contentResolver.getType(uri) ?: "application/octet-stream"
-            if (!HopLink.sendFile(name, size, mime, stream) { progress((i + it) / uris.size) }) return notFound()
+            if (!HopLink.sendFile(name, size, mime, stream, meta) { progress((i + it) / uris.size) }) return notFound()
         }
+        if (meta["clip"] == true) return "Image copied on your Mac"
         return if (uris.size == 1) "Saved to Downloads on your Mac" else "${uris.size} files saved to Downloads on your Mac"
     }
 
@@ -233,7 +235,11 @@ class ClipboardActivity : HandoffActivity() {
         val clip = getSystemService(ClipboardManager::class.java).primaryClip
             ?: return fail("Your clipboard is empty.")
         val item = clip.getItemAt(0)
-        item.uri?.let { return sendUris(listOf(it)) }
+        item.uri?.let { uri ->
+            // A copied image lands on the Mac's clipboard, ready to paste, rather than in Downloads
+            val isImage = contentResolver.getType(uri)?.startsWith("image/") == true
+            return sendUris(listOf(uri), if (isImage) mapOf("clip" to true) else emptyMap())
+        }
         val text = item.coerceToText(this)?.toString()
         if (text.isNullOrBlank()) return fail("Your clipboard is empty.")
         return sendText(text)

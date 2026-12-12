@@ -34,7 +34,16 @@ iPhone owners get AirDrop, auto-filled SMS codes and iPhone Mirroring for free. 
 | 🔑 **Codes, instantly** | A verification code arrives by text and it's **already on your Mac's clipboard**. Press ⌘V. It clears itself after 2 minutes. |
 | 🖥 **Dock mode** | ⌘D opens a full Android desktop (taskbar, app windows) in a resizable Mac window that can go full screen. Your phone stays free to use. |
 | 📁 **Files, both ways** | Drop files onto the phone window or the menu-bar icon, or share from the phone with **Send to Mac**. Links open in your Mac's browser. |
-| 🔋 **At a glance** | Battery, charging and signal in Hop's menu, plus recent codes and **Find My Phone**, which rings it at full volume even on silent. |
+| 🔋 **At a glance** | Battery, charging and signal in Hop's menu, plus recent codes and **Find My Phone**, which rings it at full volume even on silent. **Ring my Mac** on the phone does the reverse. |
+| 📸 **Screenshots & photos** | Take a screenshot on the phone and it lands in the Mac's Downloads. **Recent Photos on Phone** in Hop's menu shows the latest photos: click one to get it. |
+| 🖼 **Images on the clipboard** | Copy an image on the Mac and paste it on the phone. The other way: copy it on the phone and tap the Quick Settings tile. |
+| 📷 **Phone camera** | **Phone Camera** opens the phone's camera in a Mac window (great as a document camera, or in OBS), with **Take Photo** and **Switch Camera**. |
+| ⏺ **Record the screen** | **Record Phone Screen** saves an MP4 of the phone window to Movies, without re-encoding. |
+| 🎵 **Now playing** | What's playing on the phone shows in Hop's menu with play/pause and skip. Optionally the Mac's media keys control it. |
+| ⌨️ **Type on the phone** | **Type on Phone…** (⌘K) sends your Mac keyboard to the phone without opening its window. |
+| ✉️ **Texts and quiet** | **Send Text Message…** sends a new SMS from the phone. **Phone Do Not Disturb** switches it from the Mac. |
+| 🔒 **Lock when you leave** | **Lock Mac When Phone Leaves** locks the Mac a few seconds after you walk away with your phone. |
+| 📶 **Hotspot** | **Ask Phone for Hotspot** nudges the phone over Bluetooth; one tap on its notification opens hotspot settings. |
 
 ## How it works
 
@@ -78,6 +87,8 @@ Download both from the **[latest release](../../releases/latest)**.
    - **Codes from SMS:** Android 15+ hides codes inside notifications from other apps, so Hop reads incoming texts instead. It looks only for the code, and only the code is sent.
    - **Near your Mac:** the private Bluetooth signal (Android calls it "Nearby devices").
    - **Calls on Mac**, **Alerts from Mac** and the **Quick Settings tile** are optional.
+   - **Screenshots & photos to Mac** (Photos permission) and **Send texts from Mac** (SMS permission) are optional. If you
+     pick "Select photos" for Photos access, only the photos you chose can be seen.
 4. On the Mac, turn on **Show Phone When It's Near** in Hop's menu and allow **Bluetooth** when asked.
 
 > **"Harmful app blocked"?** Google Play Protect warns about any app from outside the Play Store that reads SMS and notifications, because code-stealing malware does the same. Hop's full source is in this repo, so you can check exactly what it does. Tap **More details → Install anyway**.
@@ -151,6 +162,8 @@ PROTOCOL.md Wire protocol
 - Only the phone's real dialer can show a call. Phone clipboard changes are announced on the Mac and marked so clipboard managers don't keep them.
 - The phone window and clipboard use wireless debugging only at the address the encrypted link vouches for; otherwise only the USB cable. Hop only switches Wireless debugging on when your paired Mac asks over the encrypted link, and never if you've turned USB debugging off.
 - From texts and notifications, **only the extracted code** (plus the sender's name) is sent, and only to your paired Mac.
+- Screenshots are sent only while "Send new screenshots" is on; photos only when you click one on the Mac. Images copied on the Mac live in Hop's private cache and reach other apps only when you paste.
+- Texts are sent only when you press Send on the Mac, and only after you've allowed "Send texts from Mac" on the phone.
 - Shares always ask before sending, so another app can't quietly push links or files to your Mac. Hop never sends its own private files.
 - Files received on the Mac get macOS's download quarantine, so Gatekeeper checks anything runnable before it opens.
 - OTPs are marked as concealed on the Mac clipboard, so clipboard managers don't keep them. They also clear after 2 minutes.
@@ -162,7 +175,12 @@ PROTOCOL.md Wire protocol
 - Both devices must be on the same Wi-Fi (or the Mac on the phone's hotspot). Many guest and hotel networks block devices from seeing each other.
 - Codes that only appear inside app notifications are hidden by Android 15+ unless they also come by SMS.
 - The phone window needs USB debugging and one cable connection to set up. Wireless debugging needs Android 11+ (Hop needs 12+ anyway) and Wi-Fi; Android asks once per network.
-- Bluetooth distance is approximate; use **Calibrate Distance…** to suit your desk.
+- Bluetooth distance is approximate; use **Calibrate Distance…** to suit your desk. That matters most for **Lock Mac When Phone Leaves**.
+- The phone camera window isn't a system camera for Zoom or FaceTime: that needs a macOS camera extension, which needs a paid Apple developer account to sign. It needs Android 12+.
+- Screen recordings are video only, and end if the phone rotates (an MP4 can't change size midway).
+- **Ask Phone for Hotspot** can't switch the hotspot on by itself (Android doesn't allow apps to); it needs **Near your Mac** on the phone.
+- Images copied on the phone reach the Mac only through the tile (Android doesn't let apps read the clipboard in the background).
+- **Media Keys Control Phone** sends the Mac's play/pause keys to the phone while it's playing, so turn it off if you also play music on the Mac.
 - The phone window's corner shape is matched to Galaxy and Pixel phones (by model name); others get the Galaxy look.
 
 ## Credits

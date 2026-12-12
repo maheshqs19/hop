@@ -38,6 +38,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
         get { UserDefaults.standard.bool(forKey: "nearEnabled") }
         set { UserDefaults.standard.set(newValue, forKey: "nearEnabled") }
     }
+    private let camera = PhoneCamera()
+    private let keyboard = KeyboardPanel()
+    private let ringer = MacRinger()
+    private let mediaKeys = PhoneMediaKeys()
+    /** What's playing on the phone, as it last reported. */
+    private var media: (title: String, artist: String, app: String, playing: Bool)?
+    /** The phone's Do Not Disturb, as it last reported (nil: unknown). */
+    private var phoneDND: Bool?
+    /** The phone's latest photos, for the Recent Photos menu. */
+    private var recentPhotos: [(id: Int64, name: String, thumb: NSImage?)] = []
+    /** The phone was near at the last change, so moving away now counts as leaving (for Lock Mac When Phone Leaves). */
+    private var phoneWasNear = false
+    private var lockTask: Task<Void, Never>?
+    private var lockWhenAway: Bool {
+        get { UserDefaults.standard.bool(forKey: "lockWhenAway") }
+        set { UserDefaults.standard.set(newValue, forKey: "lockWhenAway") }
+    }
     /** What appears when the phone comes near: the phone itself, or its desktop (dock mode). */
     private var nearOpensDock: Bool {
         get { UserDefaults.standard.bool(forKey: "nearOpensDock") }
@@ -81,6 +98,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
             }
         }
         clipboard.sendOverLink = { [weak self] text in self?.server.sendJSON(["t": "clip", "text": text]) ?? false }
+        clipboard.sendImageOverLink = { [weak self] url in self?.server.sendFile(url, extra: ["clip": true]) ?? false }
+        mediaKeys.send = { [weak self] cmd in self?.server.sendJSON(["t": "media-cmd", "cmd": cmd]) }
+        camera.onChange = { [weak self] in self?.refresh() }
+        camera.onShown = { [weak self] in self?.hud.show("Phone camera on", style: .done, hideAfter: 1.2) }
+        camera.onFailed = { [weak self] in
+            self?.hud.show("Couldn't open the camera. Needs Android 12+ and USB or wireless debugging", style: .info, hideAfter: 5)
+        }
+        camera.onPhoto = { [weak self] url in
+            guard let self else { return }
+            guard let url else { hud.show("No picture yet", style: .info, hideAfter: 1.5); return }
+            hud.show("Photo saved to Downloads", style: .done, hideAfter: 1.5)
+            notify("Photo from \(phoneName ?? "your phone")", url.lastPathComponent, userInfo: ["path": url.path])
+        }
+        keyboard.onChange = { [weak self] in self?.refresh() }
+        keyboard.onFailed = { [weak self] in self?.hud.show("Can't reach the phone. Plug it in by USB once", style: .info, hideAfter: 5) }
+        mirror.onRecordingFinished = { [weak self] url, ok in
+            guard let self else { return }
+            if ok { notify("Recording saved", "\(url.lastPathComponent) is in Movies. Click to show it.", userInfo: ["path": url.path]) }
+            else { hud.show("The recording couldn't be saved", style: .info, hideAfter: 3) }
+        }
         clipboard.phoneIP = { [weak self] in self?.verifiedPhoneIP }
         // No preview of the text: it could be a password copied on the phone
         clipboard.onPhoneCopied = { [weak self] _ in self?.hud.show("Copied from your phone", style: .info, hideAfter: 1.5) }
@@ -149,6 +186,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
         let showingPhone = mirror.isRunning && !mirror.isDock
         menu.addItem(item(showingPhone ? "Hide Phone Screen" : "Show Phone Screen", #selector(toggleMirror), "m"))
         menu.addItem(item(mirror.isDock ? "Close Dock Mode" : "Dock Mode", #selector(toggleDock), "d"))
+        menu.addItem(item(camera.isRunning ? "Close Phone Camera" : "Phone Camera", #selector(toggleCamera), ""))
+        menu.addItem(item(mirror.isRecording ? "Stop Recording Phone Screen" : "Record Phone Screen", #selector(toggleRecording), "",
+                          enabled: mirror.isShowing))
+        menu.addItem(item(keyboard.isOpen ? "Stop Typing on Phone" : "Type on Phone…", #selector(toggleKeyboard), "k"))
         let nearToggle = item("Show Phone When It's Near", #selector(toggleNear), "")
         nearToggle.state = nearEnabled ? .on : .off
         menu.addItem(nearToggle)
@@ -170,6 +211,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
             let cal = item("Calibrate Distance…", #selector(calibrate), "")
             cal.indentationLevel = 1
             menu.addItem(cal)
+            let lock = item("Lock Mac When Phone Leaves", #selector(toggleLockWhenAway), "")
+            lock.state = lockWhenAway ? .on : .off
+            lock.indentationLevel = 1
+            menu.addItem(lock)
+        }
+        if let m = media {
+            // What's playing on the phone, with play/pause and skip
+            menu.addItem(.separator())
+            let what = [m.title, m.artist].filter { !$0.isEmpty }.joined(separator: " — ")
+            let header = NSMenuItem(title: "\(m.playing ? "▶︎" : "❚❚") \(what.isEmpty ? m.app : what)", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            header.toolTip = m.app
+            menu.addItem(header)
+            menu.addItem(item(m.playing ? "Pause" : "Play", #selector(mediaToggle), ""))
+            menu.addItem(item("Next Track", #selector(mediaNext), ""))
+            menu.addItem(item("Previous Track", #selector(mediaPrevious), ""))
+            let keys = item("Media Keys Control Phone", #selector(toggleMediaKeys), "")
+            keys.state = mediaKeys.enabled ? .on : .off
+            menu.addItem(keys)
         }
         menu.addItem(.separator())
         menu.addItem(item("Send File to Phone…", #selector(pickFile), "o", enabled: connected))
@@ -178,6 +238,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
         clip.state = clipboard.enabled ? .on : .off
         menu.addItem(clip)
         menu.addItem(item(ringing ? "Stop Ringing Phone" : "Find My Phone", #selector(toggleRing), "", enabled: connected))
+        menu.addItem(item("Send Text Message…", #selector(composeSMS), "", enabled: connected))
+        let dnd = item("Phone Do Not Disturb", #selector(togglePhoneDND), "", enabled: connected && phoneDND != nil)
+        dnd.state = phoneDND == true ? .on : .off
+        menu.addItem(dnd)
+        if connected, !recentPhotos.isEmpty {
+            let photos = NSMenuItem(title: "Recent Photos on Phone", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            for p in recentPhotos {
+                let entry = item(p.name, #selector(photoClicked(_:)), "")
+                entry.representedObject = NSNumber(value: p.id)
+                entry.image = p.thumb
+                sub.addItem(entry)
+            }
+            photos.submenu = sub
+            menu.addItem(photos)
+        }
+        menu.addItem(item("Ask Phone for Hotspot", #selector(askHotspot), ""))
         menu.addItem(.separator())
         menu.addItem(item("Pair Phone…", #selector(showPairing), "p"))
         menu.addItem(item("Open Received Files", #selector(openDownloads), ""))
@@ -235,6 +312,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
         if toldFailure, autoMirror { hud.hide(); return }
         toldFailure = true
         hud.show("Can't reach the phone. Plug it in by USB once", style: .info, hideAfter: 5)
+    }
+
+    // MARK: new phone features
+
+    @objc private func toggleCamera() {
+        if camera.isRunning { camera.stop(); return }
+        hud.show("Opening the phone's camera…", style: .working)
+        Task {
+            do {
+                try await camera.start(phoneIP: verifiedPhoneIP, title: phoneName ?? "Phone")
+            } catch Mirror.Failure.notInstalled {
+                hud.show("Needs adb: brew install android-platform-tools", style: .info, hideAfter: 5)
+            } catch {
+                hud.show("Can't reach the phone. Plug it in by USB once", style: .info, hideAfter: 5)
+            }
+        }
+    }
+
+    @objc private func toggleRecording() {
+        if mirror.isRecording {
+            mirror.stopRecording()
+        } else if mirror.startRecording() {
+            hud.show("Recording the phone screen. Stop from Hop's menu", style: .info, hideAfter: 2.5)
+        } else {
+            hud.show("Show the phone screen first", style: .info, hideAfter: 2)
+        }
+    }
+
+    @objc private func toggleKeyboard() {
+        if keyboard.isOpen { keyboard.close(); return }
+        Task { await keyboard.open(phoneIP: verifiedPhoneIP, phoneName: phoneName ?? "your phone") }
+    }
+
+    @objc private func toggleLockWhenAway() {
+        lockWhenAway.toggle()
+        refresh()
+    }
+
+    @objc private func mediaToggle() { server.sendJSON(["t": "media-cmd", "cmd": "toggle"]) }
+    @objc private func mediaNext() { server.sendJSON(["t": "media-cmd", "cmd": "next"]) }
+    @objc private func mediaPrevious() { server.sendJSON(["t": "media-cmd", "cmd": "prev"]) }
+
+    @objc private func toggleMediaKeys() {
+        mediaKeys.enabled.toggle()
+        if let m = media { mediaKeys.update(active: true, title: m.title, artist: m.artist, app: m.app, playing: m.playing) }
+        refresh()
+    }
+
+    @objc private func composeSMS() {
+        guard let reply = SMSCompose.ask(phoneName: phoneName ?? "your phone") else { return }
+        let (to, text) = reply
+        if server.sendJSON(["t": "sms-send", "to": to, "text": text]) {
+            hud.show("Sending…", style: .working, hideAfter: 10)
+        } else {
+            hud.show("Phone not connected", style: .info, hideAfter: 2)
+        }
+    }
+
+    @objc private func togglePhoneDND() {
+        let on = !(phoneDND ?? false)
+        server.sendJSON(["t": "dnd", "on": on])
+        phoneDND = on // the phone confirms in a moment
+        refresh()
+    }
+
+    @objc private func photoClicked(_ sender: NSMenuItem) {
+        guard let id = (sender.representedObject as? NSNumber)?.int64Value else { return }
+        server.sendJSON(["t": "photo-get", "id": NSNumber(value: id)])
+        hud.show("Getting the photo…", style: .working, hideAfter: 4)
+    }
+
+    /// Bluetooth reaches the phone even when there's no network between them yet.
+    @objc private func askHotspot() {
+        let wasRunning = nearEnabled
+        if !wasRunning { near.start(key: server.pairing.key) }
+        Task {
+            var asked = near.requestHotspot()
+            if !asked {
+                // Bluetooth on the Mac takes a moment to start
+                try? await Task.sleep(for: .seconds(1.5))
+                asked = near.requestHotspot()
+            }
+            if asked {
+                hud.show("Asked your phone for its hotspot. Tap the notification there", style: .info, hideAfter: 4)
+            } else {
+                hud.show("Turn on Bluetooth on this Mac first", style: .info, hideAfter: 3)
+            }
+            if !wasRunning {
+                try? await Task.sleep(for: .seconds(70))
+                if !nearEnabled { near.stop() }
+            }
+        }
     }
 
     @objc private func copyRecentCode(_ sender: NSMenuItem) {
@@ -417,6 +586,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
         phoneStatus = nil
         ringing = false
         WirelessDebug.shared.linkDown()
+        media = nil
+        mediaKeys.update(active: false, title: "", artist: "", app: "", playing: false)
+        phoneDND = nil
+        recentPhotos = []
         // Near-Mac features keep going: they use Bluetooth plus USB or wireless debugging, not this link
         phoneName = nil
         refresh()
@@ -440,6 +613,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
 
     private func nearZoneChanged(_ zone: NearSensor.Zone) {
         guard nearEnabled, !calibrating else { return }
+        lockIfLeaving(zone)
         switch zone {
         case .near:
             // Opens only for the paired phone over the encrypted link, and never on a locked Mac
@@ -457,6 +631,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
             }
         }
         nearItem?.title = nearStatus()
+    }
+
+    /// Lock Mac When Phone Leaves: locks a few seconds after the phone goes from near to away (not when Bluetooth
+    /// is simply off, and not if the phone comes straight back).
+    private func lockIfLeaving(_ zone: NearSensor.Zone) {
+        if zone == .near {
+            phoneWasNear = true
+            lockTask?.cancel()
+            lockTask = nil
+            return
+        }
+        guard phoneWasNear else { return }
+        phoneWasNear = false
+        guard lockWhenAway, !near.bluetoothOff, !screenLocked else { return }
+        lockTask?.cancel()
+        lockTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard let self, !Task.isCancelled, self.near.zone == .far, self.lockWhenAway, !self.screenLocked else { return }
+            MacLock.lockNow()
+        }
     }
 
     private func nearStatus() -> String {
@@ -584,6 +778,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
         case "near":
             let rssi = (json["rssi"] as? NSNumber)?.intValue
             near.phoneSaid(near: json["near"] as? Bool, rssi: rssi)
+        case "media":
+            if json["active"] as? Bool == true {
+                let m = (title: json["title"] as? String ?? "", artist: json["artist"] as? String ?? "",
+                         app: json["app"] as? String ?? "", playing: json["playing"] as? Bool ?? false)
+                media = m
+                mediaKeys.update(active: true, title: m.title, artist: m.artist, app: m.app, playing: m.playing)
+            } else {
+                media = nil
+                mediaKeys.update(active: false, title: "", artist: "", app: "", playing: false)
+            }
+            refresh()
+        case "dnd-state":
+            phoneDND = json["on"] as? Bool
+            refresh()
+        case "photos":
+            let items = json["items"] as? [[String: Any]] ?? []
+            recentPhotos = items.compactMap { item -> (id: Int64, name: String, thumb: NSImage?)? in
+                guard let id = (item["id"] as? NSNumber)?.int64Value else { return nil }
+                let thumb = (item["thumb"] as? String).flatMap { Data(base64Encoded: $0) }.flatMap { NSImage(data: $0) }
+                thumb?.size = NSSize(width: 40, height: 40)
+                return (id: id, name: item["name"] as? String ?? "Photo", thumb: thumb)
+            }
+            refresh()
+        case "sms-sent":
+            if json["ok"] as? Bool == true {
+                hud.show("Text sent", style: .done, hideAfter: 1.5)
+            } else {
+                hud.show("Not sent: \(json["why"] as? String ?? "the phone couldn't send it")", style: .info, hideAfter: 4)
+            }
+        case "ring-mac":
+            // Find My Mac, from the phone. Run after this message is handled, so the link keeps going
+            Task { @MainActor in self.ringer.ring() }
         case "adb":
             WirelessDebug.shared.phoneReported(port: (json["port"] as? NSNumber)?.intValue, hotspot: json["hotspot"] as? Bool ?? false)
         case "near-calibrated":
@@ -620,7 +846,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
     }
 
-    func fileStarted(name: String, size: Int64) -> FileHandle? {
+    func fileStarted(name: String, size: Int64, info: [String: Any]) -> FileHandle? {
+        receivingKind = info["kind"] as? String
+        receivingClip = info["clip"] as? Bool == true
+        if receivingClip {
+            // An image copied on the phone: it goes on the clipboard, not into Downloads
+            guard size >= 0, size < 25 << 20 else { return nil }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("hop-phone-clip-\(UUID().uuidString.prefix(8))")
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+            receivingPaths[ObjectIdentifier(self)] = url
+            return try? FileHandle(forWritingTo: url)
+        }
         // Leave room on the disk rather than letting a transfer fill it
         let free = (try? Self.downloads.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
             .volumeAvailableCapacityForImportantUsage ?? .max
@@ -640,6 +876,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
     }
 
     private var receivingPaths: [ObjectIdentifier: URL] = [:]
+    private var receivingClip = false
+    private var receivingKind: String?
 
     func fileAborted(handle: FileHandle) {
         try? handle.close()
@@ -649,7 +887,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
     func fileFinished(name: String, handle: FileHandle) {
         try? handle.close()
         guard let url = receivingPaths.removeValue(forKey: ObjectIdentifier(self)) else { return }
-        notify("Received \(url.lastPathComponent)", "Saved to Downloads. Click to show it.", userInfo: ["path": url.path])
+        if receivingClip {
+            clipboard.phoneCopiedImage(url)
+            try? FileManager.default.removeItem(at: url)
+            hud.show("Image copied from your phone", style: .done, hideAfter: 1.5)
+            return
+        }
+        switch receivingKind {
+        case "screenshot": notify("Screenshot from \(phoneName ?? "your phone")", "\(url.lastPathComponent) · in Downloads. Click to show it.", userInfo: ["path": url.path])
+        case "photo":
+            hud.show("Photo saved to Downloads", style: .done, hideAfter: 1.5)
+            notify("Photo from \(phoneName ?? "your phone")", "\(url.lastPathComponent) · in Downloads. Click to show it.", userInfo: ["path": url.path])
+        default: notify("Received \(url.lastPathComponent)", "Saved to Downloads. Click to show it.", userInfo: ["path": url.path])
+        }
     }
 
     // MARK: helpers

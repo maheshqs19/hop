@@ -103,6 +103,11 @@ class MainActivity : ComponentActivity() {
         LifecycleResumeEffect(Unit) { resumes++; HopLink.poke(); onPauseOrDispose { } }
         val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { resumes++ }
         val nearPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { resumes++; HopLink.nearChanged() }
+        val photosPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+            resumes++
+            PhotoWatcher.start(this@MainActivity)
+            PhotoWatcher.announce()
+        }
         // Already allowed to send the near signal from an older version: the listening half comes along without a prompt
         LaunchedEffect(Unit) {
             if (NearBeacon.allowed(this@MainActivity) && !NearScanner.allowed(this@MainActivity)) {
@@ -117,7 +122,7 @@ class MainActivity : ComponentActivity() {
         ) {
             Spacer(Modifier.height(20.dp))
             Text("Hop", fontSize = 34.sp, fontWeight = FontWeight.Bold)
-            Text("Codes, links and files between your Galaxy and your Mac. Direct over Wi-Fi, encrypted, no cloud.",
+            Text("Codes, links and files between your phone and your Mac. Direct over Wi-Fi, encrypted, no cloud.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp)
 
             StatusCard(state, pairing)
@@ -130,13 +135,23 @@ class MainActivity : ComponentActivity() {
                 FilledTonalButton(onClick = { startActivity(Intent(this@MainActivity, ClipboardActivity::class.java)) }, Modifier.fillMaxWidth().height(52.dp)) {
                     Text("Send clipboard to Mac")
                 }
+                if (state is LinkState.Connected) {
+                    // Find My Mac: plays a sound on the Mac at full volume for 30 seconds
+                    OutlinedButton(
+                        onClick = {
+                            HopLink.sendNow(org.json.JSONObject().put("t", "ring-mac"))
+                            Toast.makeText(this@MainActivity, "Ringing your Mac", Toast.LENGTH_SHORT).show()
+                        },
+                        Modifier.fillMaxWidth().height(48.dp),
+                    ) { Text("Ring my Mac") }
+                }
             }
 
             key(resumes) {
                 Text("Set up", fontWeight = FontWeight.SemiBold, fontSize = 18.sp, modifier = Modifier.padding(top = 10.dp))
                 val listenerOn = NotificationManagerCompat.getEnabledListenerPackages(this@MainActivity).contains(packageName)
                 SetupRow(
-                    "Codes & notifications to Mac", "Copies one-time codes on your Mac and shows your notifications there, where you can reply. Turn notifications off below if you only want codes.",
+                    "Codes & notifications to Mac", "Copies one-time codes on your Mac and shows your notifications there, where you can reply. Also lets the Mac show and control what's playing, and switch Do Not Disturb. Turn notifications off below if you only want codes.",
                     done = listenerOn, action = "Allow",
                 ) {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
@@ -159,6 +174,22 @@ class MainActivity : ComponentActivity() {
                 SetupRow("Alerts from Mac", "Lets you know when a file or link arrives from your Mac.", done = notifOn, action = "Allow") {
                     notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
+                val photosOn = PhotoWatcher.allowed(this@MainActivity)
+                SetupRow(
+                    "Screenshots & photos to Mac", "New screenshots go to your Mac by themselves, and the Mac's menu shows your latest photos to grab.",
+                    done = photosOn, action = "Allow",
+                ) { photosPermission.launch(PhotoWatcher.permission) }
+                if (photosOn) {
+                    var shots by remember { mutableStateOf(PhotoWatcher.screenshotsOn(this@MainActivity)) }
+                    ToggleRow("Send new screenshots", "Each screenshot lands in Downloads on your Mac.", shots) {
+                        shots = it
+                        PhotoWatcher.setScreenshotsOn(this@MainActivity, it)
+                    }
+                }
+                SetupRow(
+                    "Send texts from Mac", "Write a new text message on your Mac (Hop menu → Send Text Message) and it's sent from this phone.",
+                    done = SmsSender.allowed(this@MainActivity), action = "Allow",
+                ) { notifPermission.launch(Manifest.permission.SEND_SMS) }
                 val nearOn = NearBeacon.allowed(this@MainActivity) && NearScanner.allowed(this@MainActivity)
                 SetupRow(
                     "Near your Mac", "Bring the phone close to your Mac and it appears on the Mac's screen. Uses a private Bluetooth signal only your Mac recognises.",
@@ -180,6 +211,8 @@ class MainActivity : ComponentActivity() {
             Tip("Codes", "When a verification code arrives, it's already copied on your Mac. Just press ⌘V.")
             Tip("Links, text, photos, files", "Tap Share in any app → Send to Mac. Links open in your Mac's browser; files land in Downloads.")
             Tip("From the Mac", "Drag files onto Hop's menu-bar icon, or use its menu. They land in Downloads/Hop here.")
+            Tip("Copy images", "Copy an image on the Mac and paste it here. To send one the other way, copy it and tap the Quick Settings tile.")
+            Tip("Hotspot", "On the Mac, choose Ask Phone for Hotspot: this phone shows a notification that opens hotspot settings. Needs Near your Mac.")
             if (pairing != null) OutlinedButton(onClick = ::scan, Modifier.padding(top = 6.dp)) { Text("Pair again") }
             Spacer(Modifier.height(24.dp))
         }

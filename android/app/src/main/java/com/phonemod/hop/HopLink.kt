@@ -191,7 +191,15 @@ object HopLink {
             if (v2) pairing.markV2(app)
             macOnHotspot = onHotspot
             _state.value = LinkState.Connected(hello.optString("name", pairing.macName))
-            scope.launch { delay(300); PhoneStatus.report(true); NearScanner.announce(); AdbWifi.report(app, enable = false) }
+            scope.launch {
+                delay(300)
+                PhoneStatus.report(true)
+                NearScanner.announce()
+                MediaBridge.announce()
+                DndBridge.report()
+                PhotoWatcher.announce()
+                AdbWifi.report(app, enable = false)
+            }
             // We ping every 2 minutes and the Mac answers. A write can sit unsent in the socket buffer for many
             // minutes when the Mac is gone, so it's the missing answer that tells us the link is dead.
             s.soTimeout = 300_000
@@ -239,8 +247,12 @@ object HopLink {
 
     suspend fun sendText(text: String) = send { writeJson(JSONObject().put("t", "text").put("text", text)) }
 
-    suspend fun sendFile(name: String, size: Long, mime: String, data: InputStream, progress: (Float) -> Unit = {}) = send {
-        writeJson(JSONObject().put("t", "file").put("name", name).put("size", size).put("mime", mime))
+    /** [meta] adds fields to the file announcement: "clip" (put it on the Mac's clipboard), "kind" ("screenshot"/"photo"). */
+    suspend fun sendFile(name: String, size: Long, mime: String, data: InputStream, meta: Map<String, Any> = emptyMap(),
+                         progress: (Float) -> Unit = {}) = send {
+        val announce = JSONObject().put("t", "file").put("name", name).put("size", size).put("mime", mime)
+        meta.forEach { (k, v) -> announce.put(k, v) }
+        writeJson(announce)
         val o = out!!
         val c = crypto!!
         val buf = ByteArray(256 * 1024)

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only images copied on the Mac (cache/clip) are ever shared, through the clipboard, with the app you paste into -->
+<paths>
+    <cache-path name="clip" path="clip/" />
+</paths>

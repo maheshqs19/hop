@@ -9,7 +9,14 @@ import QuartzCore
 final class PhoneWindow: NSWindow {
     private let frameView: PhoneFrameView
     private let stream: PhoneStream
+    /** The connection behind this window (e.g. to record it). */
+    var phoneStream: PhoneStream { stream }
     let isDock: Bool
+    /** Shows the phone's camera: an ordinary resizable window like dock mode, but clicks don't touch the phone. */
+    let isCamera: Bool
+    /** Camera window: the Take Photo and Switch Camera buttons in its title bar. */
+    var onTakePhoto: () -> Void = {}
+    var onSwitchCamera: () -> Void = {}
     var onClose: () -> Void = {}
     /** The first picture arrived and the window animated in. */
     var onShown: () -> Void = {}
@@ -29,18 +36,23 @@ final class PhoneWindow: NSWindow {
         if presented { stream.startApp(package) } else { pendingApp = package }
     }
 
-    init(stream: PhoneStream, title: String, dock: Bool = false) {
+    init(stream: PhoneStream, title: String, dock: Bool = false, camera: Bool = false) {
         self.stream = stream
-        isDock = dock
-        frameView = PhoneFrameView(stream: stream, bezel: !dock)
-        let style: NSWindow.StyleMask = dock ? [.titled, .closable, .miniaturizable, .resizable] : [.borderless]
-        super.init(contentRect: NSRect(x: 0, y: 0, width: dock ? 1280 : 400, height: dock ? 800 : 860), styleMask: style, backing: .buffered, defer: false)
-        self.title = dock ? "\(title) · Dock" : title
+        isCamera = camera
+        // The camera window is laid out like dock mode: a plain window that keeps the picture's shape
+        isDock = dock || camera
+        let windowed = dock || camera
+        let view = PhoneFrameView(stream: stream, bezel: !windowed)
+        view.inputEnabled = !camera
+        frameView = view
+        let style: NSWindow.StyleMask = windowed ? [.titled, .closable, .miniaturizable, .resizable] : [.borderless]
+        super.init(contentRect: NSRect(x: 0, y: 0, width: windowed ? 1280 : 400, height: windowed ? 800 : 860), styleMask: style, backing: .buffered, defer: false)
+        self.title = camera ? "\(title) · Camera" : dock ? "\(title) · Dock" : title
         isReleasedWhenClosed = false
         contentView = frameView
         frameView.onClose = { [weak self] in self?.closedByUser = true; self?.close() }
         frameView.onDropFiles = { [weak self] in self?.onDropFiles($0) }
-        if dock {
+        if windowed {
             backgroundColor = .black
             collectionBehavior = [.fullScreenPrimary]
             tabbingMode = .disallowed
@@ -68,13 +80,42 @@ final class PhoneWindow: NSWindow {
             // Dock mode runs on its own display, so the phone stays usable there.
             if !isDock, !darkenedOnce { darkenedOnce = true; stream.setDisplay(on: false) }
         }
-        stream.onClipboard = { text in
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+        if !camera {
+            stream.onClipboard = { text in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
         }
+        frameView.onTakePhoto = { [weak self] in self?.onTakePhoto() }
+        if camera { addCameraButtons() }
         fit(animated: false)
         center()
     }
+
+    /// Take Photo and Switch Camera, at the right of the camera window's title bar.
+    private func addCameraButtons() {
+        let photo = NSButton(title: "Take Photo", image: NSImage(systemSymbolName: "camera", accessibilityDescription: nil)!,
+                             target: self, action: #selector(takePhotoClicked))
+        let flip = NSButton(title: "Switch Camera", image: NSImage(systemSymbolName: "arrow.triangle.2.circlepath.camera", accessibilityDescription: nil)!,
+                            target: self, action: #selector(switchCameraClicked))
+        for b in [photo, flip] {
+            b.bezelStyle = .accessoryBarAction
+            b.imagePosition = .imageLeading
+            b.controlSize = .small
+        }
+        photo.toolTip = "Save a photo to Downloads (Space)"
+        let stack = NSStackView(views: [flip, photo])
+        stack.spacing = 6
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 8)
+        stack.frame = NSRect(origin: .zero, size: stack.fittingSize)
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.view = stack
+        accessory.layoutAttribute = .trailing
+        addTitlebarAccessoryViewController(accessory)
+    }
+
+    @objc private func takePhotoClicked() { onTakePhoto() }
+    @objc private func switchCameraClicked() { onSwitchCamera() }
 
     /// The red button of the dock-mode window.
     override func performClose(_ sender: Any?) {
@@ -88,6 +129,10 @@ final class PhoneWindow: NSWindow {
     override func close() {
         guard !closing else { return }
         closing = true
+        // A recording in progress is finished and saved first
+        stream.recorder?.stop()
+        stream.recorder = nil
+        stream.decoder?.stop()
         stream.stop()
         guard presented, isVisible else { finishClose(); return }
         // Shrink back into the island at the top of the screen
@@ -194,6 +239,9 @@ final class PhoneFrameView: NSView {
     var zoom: CGFloat = 1
     var onClose: () -> Void = {}
     var onDropFiles: ([URL]) -> Void = { _ in }
+    /** Off in the camera window: clicks and typing there mustn't touch the phone's screen. */
+    var inputEnabled = true
+    var onTakePhoto: () -> Void = {}
 
     /** Space above the phone for the hover toolbar. */
     private static let toolbarSpace: CGFloat = 44
@@ -376,6 +424,7 @@ final class PhoneFrameView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard inputEnabled else { return }
         if let d = devicePoint(event) {
             touching = true
             stream.touch(.down, at: d, screen: videoSize)
@@ -385,26 +434,33 @@ final class PhoneFrameView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard touching, let d = devicePoint(event) else { return }
+        guard inputEnabled, touching, let d = devicePoint(event) else { return }
         stream.touch(.move, at: d, screen: videoSize)
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard touching, let d = devicePoint(event) else { return }
+        guard inputEnabled, touching, let d = devicePoint(event) else { return }
         touching = false
         stream.touch(.up, at: d, screen: videoSize)
     }
 
-    override func rightMouseDown(with event: NSEvent) { stream.key(4) }   // back
-    override func otherMouseDown(with event: NSEvent) { stream.key(3) }   // home
+    override func rightMouseDown(with event: NSEvent) { if inputEnabled { stream.key(4) } }   // back
+    override func otherMouseDown(with event: NSEvent) { if inputEnabled { stream.key(3) } }   // home
 
     override func scrollWheel(with event: NSEvent) {
-        guard let d = devicePoint(event) else { return }
+        guard inputEnabled, let d = devicePoint(event) else { return }
         let k: CGFloat = event.hasPreciseScrollingDeltas ? 0.08 : 1
         stream.scroll(at: d, screen: videoSize, dx: event.scrollingDeltaX * k, dy: event.scrollingDeltaY * k)
     }
 
     override func keyDown(with event: NSEvent) {
+        if !inputEnabled {
+            // Camera window: Space takes a photo, ⌘W closes
+            if event.keyCode == 49 { onTakePhoto() }
+            else if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "w" { onClose() }
+            else { super.keyDown(with: event) }
+            return
+        }
         if event.modifierFlags.contains(.command) {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "h": stream.key(3)

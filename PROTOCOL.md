@@ -69,6 +69,33 @@ Mac -> phone:
   the port at the address of this encrypted link. The legacy unencrypted `adb tcpip 5555` is used only on the phone's
   own hotspot, or if the user opts in on the Mac (`defaults write com.phonemod.hop allowLegacyWireless -bool true`).
 
+### Added for the new features (type 0 unless noted)
+Phone -> Mac:
+- `{"t":"media","active":true,"app":"Spotify","pkg":"…","title":"…","artist":"…","playing":true}` or `{"t":"media","active":false}`:
+  what's playing (from the media sessions the notification listener can see). Sent on connect and on changes.
+- `{"t":"dnd-state","on":true}`: the phone's Do Not Disturb. Sent on connect and on changes.
+- `{"t":"photos","items":[{"id":123,"name":"PXL_….jpg","thumb":"<base64 JPEG ≤144px>"}]}`: the 12 latest photos.
+  Sent on connect and a couple of seconds after new images appear.
+- `{"t":"sms-sent","ok":true,"to":"+974…","why":""}`: result of `sms-send`.
+- `{"t":"ring-mac"}`: Find My Mac.
+- File announcements may carry `"kind":"screenshot"` (sent by itself after a screenshot) or `"kind":"photo"` (asked
+  for with `photo-get`), and `"clip":true` (an image copied on the phone: the Mac puts it on its clipboard).
+
+Mac -> phone:
+- `{"t":"media-cmd","cmd":"toggle"|"play"|"pause"|"next"|"prev"}`
+- `{"t":"dnd","on":true|false}` (requested through the notification listener's interruption filter)
+- `{"t":"sms-send","to":"+974…","text":"…"}` (only if the user allowed "Send texts from Mac")
+- `{"t":"photo-get","id":123}`, `{"t":"photos-refresh"}`
+- File announcements may carry `"clip":true`: an image copied on the Mac, which the phone puts on its clipboard
+  (through a private FileProvider URI) instead of saving it.
+
+Bluetooth: to ask for the hotspot, the Mac advertises for 60 s with its local name made from the label `"hop-mac-hs"`
+instead of `"hop-mac"`. The phone still treats it as the Mac's signal, and shows a notification that opens its hotspot
+settings (Android doesn't let apps switch the hotspot on).
+
+Over the scrcpy control socket the Mac also sends `RESET_VIDEO` (type 17) when a recording starts, for an immediate
+keyframe. The phone camera window uses scrcpy's `video_source=camera`.
+
 ### 1.1
 Mac -> phone:
 - `{"t":"clip","text":"…"}`: universal clipboard (concealed/transient copies are never sent).

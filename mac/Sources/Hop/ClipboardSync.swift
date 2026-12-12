@@ -14,6 +14,8 @@ final class ClipboardSync {
     }
     /** Sends text to the phone over the Hop link; returns false when it isn't connected. */
     var sendOverLink: (String) -> Bool = { _ in false }
+    /** Sends an image file to the phone's clipboard over the Hop link; returns false when it isn't connected. */
+    var sendImageOverLink: (URL) -> Bool = { _ in false }
     /** Where the phone is on Wi-Fi (only while the Hop link vouches for it), for the background connection. */
     var phoneIP: () -> String? = { nil }
     /** The phone put something on the Mac's clipboard (shown, so it never happens unnoticed). */
@@ -55,10 +57,42 @@ final class ClipboardSync {
     private func macCopied(_ pb: NSPasteboard) {
         let types = pb.types ?? []
         if types.contains(.init("org.nspasteboard.ConcealedType")) || types.contains(.init("org.nspasteboard.TransientType")) { return }
+        // An image (a screenshot copied with ⌃⇧⌘4, or Copy Image in a browser) goes to the phone's clipboard too.
+        // Only over the encrypted Hop link: the debugging connection's clipboard carries text only
+        if pb.string(forType: .string) == nil, types.contains(.png) || types.contains(.tiff) {
+            macCopiedImage(pb)
+            return
+        }
         guard let text = pb.string(forType: .string), !text.isEmpty, text != lastSynced, text.utf8.count < 100_000 else { return }
         lastSynced = text
         // The encrypted Hop link first; the debugging connection (not encrypted over Wi-Fi) only when it's down
         if !sendOverLink(text) { stream?.setClipboard(text, paste: false) }
+    }
+
+    private func macCopiedImage(_ pb: NSPasteboard) {
+        let png: Data? = pb.data(forType: .png) ?? pb.data(forType: .tiff).flatMap {
+            NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:])
+        }
+        guard let png, png.count < 20 << 20 else { return }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Hop-clip", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // Earlier copies have long been sent; a fresh name each time so a file is never rewritten mid-transfer
+        let old = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for f in old where (try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+            .map({ Date().timeIntervalSince($0) > 300 }) ?? true { try? FileManager.default.removeItem(at: f) }
+        let url = dir.appendingPathComponent("clip-\(UUID().uuidString.prefix(8)).png")
+        guard (try? png.write(to: url)) != nil else { return }
+        lastSynced = ""
+        _ = sendImageOverLink(url)
+    }
+
+    /// An image the phone sent for the clipboard (copied there, then the Quick Settings tile tapped).
+    func phoneCopiedImage(_ url: URL) {
+        guard let image = NSImage(contentsOf: url) else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.writeObjects([image])
+        changeCount = pb.changeCount // our own change: don't send it back
     }
 
     private func phoneCopied(_ text: String) {

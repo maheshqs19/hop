@@ -184,6 +184,8 @@ object NearScanner {
 
     private var fastScan = false
     private var names = emptySet<String>()
+    /** What the Mac calls itself while it's asking for this phone's hotspot (Hop menu → Ask Phone for Hotspot). */
+    private var hotspotNames = emptySet<String>()
     private var namesWindow = -1L
 
     @Synchronized
@@ -225,9 +227,16 @@ object NearScanner {
         val name = r.scanRecord?.deviceName ?: return
         val window = NearCrypto.window()
         // Worked out once per 5-minute window, not for every packet
-        if (window != namesWindow) { names = (window - 1..window + 1).map { macName(key, it) }.toSet(); namesWindow = window }
-        val ok = name in names
+        if (window != namesWindow) {
+            names = (window - 1..window + 1).map { macName(key, it) }.toSet()
+            hotspotNames = (window - 1..window + 1).map { macName(key, it, "hop-mac-hs") }.toSet()
+            namesWindow = window
+        }
+        val wantsHotspot = name in hotspotNames
+        val ok = name in names || wantsHotspot
         if (!ok) return
+        // Signed with the pairing key like every Hop signal; at worst a replay shows one notification
+        if (wantsHotspot) app?.let { HotspotPrompt.show(it) }
         lastHeard = SystemClock.elapsedRealtime()
         // The Mac is right here but the link is down (e.g. it just woke from sleep): retry now instead of waiting
         // out the back-off, which can grow to five minutes
@@ -240,8 +249,8 @@ object NearScanner {
     }
 
     /** What the Mac calls itself over Bluetooth: "H" plus the start of its token in hex (fits in one packet). */
-    fun macName(key: ByteArray, window: Long) =
-        "H" + NearCrypto.token(key, "hop-mac", window).joinToString("") { "%02x".format(it) }.take(6)
+    fun macName(key: ByteArray, window: Long, label: String = "hop-mac") =
+        "H" + NearCrypto.token(key, label, window).joinToString("") { "%02x".format(it) }.take(6)
 
     /** Also called once a second from [NearService], so "away" is noticed when the Mac goes quiet. */
     @Synchronized

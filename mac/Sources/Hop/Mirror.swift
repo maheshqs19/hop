@@ -55,12 +55,38 @@ final class Mirror {
 
     /// A connection to the phone (not started yet). `phoneIP` is the address of the phone's Hop
     /// connection, used when there's no cable.
-    static func openStream(phoneIP: String?, newDisplay: String? = nil, controlOnly: Bool = false) async throws -> PhoneStream {
+    static func openStream(phoneIP: String?, newDisplay: String? = nil, controlOnly: Bool = false, camera: String? = nil) async throws -> PhoneStream {
         guard let jar = serverJar, let adb = adbPath else { throw Failure.notInstalled }
         // A background connection never changes the phone's debugging setup (and never makes the phone ask the user anything)
         let serial = try await findPhone(adb: adb, phoneIP: phoneIP, setUpWireless: !controlOnly)
         return PhoneStream(config: .init(serial: serial, adb: adb, serverJar: jar.path, serverVersion: jar.version,
-                                         wireless: serial.contains(":"), newDisplay: newDisplay, controlOnly: controlOnly))
+                                         wireless: serial.contains(":"), newDisplay: newDisplay, controlOnly: controlOnly,
+                                         camera: camera))
+    }
+
+    // MARK: recording
+
+    /** Called when a recording has been saved (true) or couldn't be (false). */
+    var onRecordingFinished: (URL, Bool) -> Void = { _, _ in }
+    var isRecording: Bool { window?.phoneStream.recorder != nil }
+
+    /// Records the phone window (or dock mode) to Movies as an MP4. Returns false if nothing is showing.
+    @discardableResult
+    func startRecording() -> Bool {
+        guard let w = window, w.presented, w.phoneStream.recorder == nil else { return false }
+        let r = Recorder(url: CaptureFiles.url(in: .moviesDirectory, prefix: "Phone Recording", ext: "mp4"))
+        r.onFinished = { [weak self] url, ok in self?.onRecordingFinished(url, ok); self?.onChange() }
+        w.phoneStream.recorder = r
+        w.phoneStream.resetVideo() // a full picture now, so the recording starts at once
+        onChange()
+        return true
+    }
+
+    func stopRecording() {
+        guard let stream = window?.phoneStream, let r = stream.recorder else { return }
+        stream.recorder = nil
+        r.stop()
+        onChange()
     }
 
     /// Shows the phone in Hop's phone-shaped window, or with `dock` its desktop in a big Mac window.

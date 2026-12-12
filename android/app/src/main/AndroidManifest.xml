@@ -7,6 +7,13 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <!-- Only when you write a new text on the Mac and press Send; off until you allow "Send texts from Mac" -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- New screenshots to the Mac, and the latest photos as thumbnails in the Mac's menu -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
     <!-- Only to send Hop's own "I'm here" signal to the paired Mac; never used to find or locate other devices -->
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <!-- Only to hear Hop's own signal from the paired Mac; never used to find or locate other devices -->
@@ -25,6 +32,17 @@
     <!-- Keeps the near-Mac signal and the "lying on the Mac" sensor running, with a quiet notification -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+
+    <!-- To find the phone's hotspot settings when the Mac asks for the hotspot -->
+    <queries>
+        <intent>
+            <action android:name="android.settings.TETHER_SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.WIRELESS_SETTINGS" />
+        </intent>
+        <package android:name="com.android.settings" />
+    </queries>
 
     <application
         android:name=".HopApp"
@@ -66,6 +84,17 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:theme="@style/Theme.Hop.Overlay" />
+
+        <!-- Images copied on the Mac, shared only through the clipboard with the app you paste into -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <receiver
             android:name=".StopRingReceiver"
