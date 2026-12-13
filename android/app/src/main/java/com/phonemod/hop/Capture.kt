@@ -8,6 +8,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -139,8 +141,31 @@ class CaptureActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         req = intent.getStringExtra("req").orEmpty()
+        val asked = intent.getStringExtra("kind")
         val kind = CaptureRequests.kind(req)
-        if (kind == null || kind != intent.getStringExtra("kind")) { finish(); return }
+        if (kind == null) {
+            // The Mac opens this screen over adb right after sending the request over the link, and adb can win the
+            // race: give the request a few seconds to arrive before deciding nobody asked
+            val main = Handler(Looper.getMainLooper())
+            var tries = 0
+            main.post(object : Runnable {
+                override fun run() {
+                    val k = CaptureRequests.kind(req)
+                    when {
+                        k != null && k == asked -> start(k, null)
+                        k != null || ++tries > 30 -> finish()
+                        else -> main.postDelayed(this, 100)
+                    }
+                }
+            })
+            return
+        }
+        if (kind != asked) { finish(); return }
+        start(kind, savedInstanceState)
+    }
+
+    private fun start(kind: String, savedInstanceState: Bundle?) {
+        if (isFinishing || isDestroyed) return
         // Wake the screen and ask to unlock, so it's ready the moment you pick up the phone
         setTurnScreenOn(true)
         setShowWhenLocked(true)

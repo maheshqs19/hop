@@ -33,7 +33,10 @@ final class ContinuityCamera {
         if kind == .markup {
             guard let image, sendFile(image, ["kind": "markup-src", "req": req]) else { return nil }
         }
-        // Open the capture screen on the phone. The shell is allowed to start it; a notification does it otherwise
+        // Open the capture screen on the phone. The shell is allowed to start it; a notification does it otherwise.
+        // A short pause first so the request (over the link) is there before the screen (over adb) opens; the phone
+        // also waits a few seconds for it.
+        try? await Task.sleep(for: .milliseconds(300))
         let out = await Mirror.phoneShell(phoneIP: phoneIP(), ["am", "start", "-n", "com.phonemod.hop/.CaptureActivity",
                                                                "--es", "req", req, "--es", "kind", kind.rawValue])
         if out == nil || out!.contains("Error") {
