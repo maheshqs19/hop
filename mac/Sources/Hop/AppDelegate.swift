@@ -88,6 +88,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
             let took = String(format: "%.1f", Date().timeIntervalSince(connectStarted))
             let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Hop/connect-time.txt")
             try? "\(took) s\n".write(to: file, atomically: true, encoding: .utf8)
+            // A picture means adb reaches the phone, so it's the moment to start the helper if it isn't running
+            if !helper.running { Task { await self.helper.ensure(force: true); self.refresh() } }
         }
         mirror.onFailed = { [weak self] in self?.connectFailed() }
         mirror.onDropFiles = { [weak self] urls, stream in
@@ -312,7 +314,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
             settings.addItem(lock)
         }
         settings.addItem(.separator())
-        settings.addItem(label(helper.running ? "Hop helper running on the phone" : "Hop helper not running (plug in by USB once)"))
+        if helper.running {
+            settings.addItem(label("Hop helper running on the phone"))
+        } else {
+            settings.addItem(item("Start Hop Helper", #selector(startHelper), "", symbol: "bolt.horizontal.circle"))
+            settings.addItem(label(helper.problem.map { "Not running: \($0)" } ?? "Not running: plug the phone in by USB once"))
+        }
         settings.addItem(item("Pair Phone…", #selector(showPairing), ""))
         settings.addItem(item("Open Received Files", #selector(openDownloads), ""))
         menu.addItem(submenu("Settings", settings, symbol: "gearshape"))
@@ -715,6 +722,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
             refresh()
         }
         refresh()
+    }
+
+    @objc private func startHelper() {
+        hud.show("Starting the Hop helper…", style: .working)
+        Task {
+            await helper.ensure(force: true)
+            if helper.running {
+                hud.show("Hop helper running", style: .done, hideAfter: 1.5)
+            } else {
+                hud.show("Hop helper: \(helper.problem ?? "couldn't start")", style: .info, hideAfter: 6)
+            }
+            refresh()
+        }
     }
 
     /// A Live Activity clicked in the menu bar: open it on the phone, shown in the phone window.

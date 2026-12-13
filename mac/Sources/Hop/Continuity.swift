@@ -279,34 +279,52 @@ final class LiveActivities: NSObject {
 final class PhoneHelper {
     var phoneIP: () -> String? = { nil }
     private(set) var running = false
+    /// Why the last start didn't work, in a few words (shown in the menu); nil when it's running or untried.
+    private(set) var problem: String?
     private var lastCheck: Date?
     private var checking = false
     private static let folder = "/sdcard/Android/data/com.phonemod.hop/files/helper"
 
+    /// Starts the helper if it isn't running. Without `force`, at most every 10 minutes once the phone was reachable;
+    /// an attempt that couldn't reach the phone doesn't count, so plugging in later is picked up straight away.
     func ensure(force: Bool = false) async {
         if checking { return }
         if !force, let t = lastCheck, Date().timeIntervalSince(t) < 600 { return }
         checking = true
         defer { checking = false }
-        lastCheck = Date()
         let ip = phoneIP()
         // Hop's APK on the phone: the helper runs from it, so a Hop update means a fresh helper
-        guard let paths = await Mirror.phoneShell(phoneIP: ip, wake: true, ["pm", "path", "com.phonemod.hop"]),
-              let apk = paths.split(separator: "\n").map({ $0.replacingOccurrences(of: "package:", with: "").trimmingCharacters(in: .whitespaces) })
-                .first(where: { $0.hasSuffix("base.apk") }) else { running = false; return }
+        guard let paths = await Mirror.phoneShell(phoneIP: ip, wake: true, ["pm", "path", "com.phonemod.hop"]) else {
+            running = false; problem = "no debugging connection: plug in by USB"; return
+        }
+        lastCheck = Date()
+        guard let apk = paths.split(separator: "\n").map({ $0.replacingOccurrences(of: "package:", with: "").trimmingCharacters(in: .whitespaces) })
+                .first(where: { $0.hasSuffix("base.apk") }) else { running = false; problem = "Hop isn't installed on the phone"; return }
         let pid = (await Mirror.phoneShell(phoneIP: ip, ["pidof", "hop-helper"]))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let known = UserDefaults.standard.string(forKey: "helperAPK")
-        if !pid.isEmpty, known == apk { running = true; return }
+        if !pid.isEmpty, known == apk { running = true; problem = nil; return }
         if !pid.isEmpty { _ = await Mirror.phoneShell(phoneIP: ip, ["kill", pid]) }
         _ = await Mirror.phoneShell(phoneIP: ip, ["mkdir", "-p", Self.folder])
-        // Detached (setsid), so it keeps running after the debugging connection closes
+        // Detached (setsid), so it keeps running after the debugging connection closes. Its output goes to a log
+        // next to its command file, so a failed start can say why.
+        let log = "\(Self.folder)/helper.log"
         let start = "CLASSPATH=\(apk) setsid app_process /system/bin --nice-name=hop-helper com.phonemod.hop.helper.HopHelper "
-            + "\(Self.folder) </dev/null >/dev/null 2>&1 &"
+            + "\(Self.folder) </dev/null >\(log) 2>&1 &"
         _ = await Mirror.phoneShell(phoneIP: ip, [start])
-        try? await Task.sleep(for: .seconds(1))
+        try? await Task.sleep(for: .seconds(1.5))
         let now = (await Mirror.phoneShell(phoneIP: ip, ["pidof", "hop-helper"]))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         running = !now.isEmpty
-        if running { UserDefaults.standard.set(apk, forKey: "helperAPK") }
+        if running {
+            problem = nil
+            UserDefaults.standard.set(apk, forKey: "helperAPK")
+        } else {
+            // The last meaningful line of what it printed (usually the exception)
+            let out = await Mirror.phoneShell(phoneIP: ip, ["tail", "-n", "20", log]) ?? ""
+            let line = out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+                .last(where: { $0.contains("Exception") || $0.contains("Error") }) ?? out.split(separator: "\n").last.map(String.init)
+            problem = "it stopped: " + String((line ?? "no output").prefix(120))
+            UserDefaults.standard.set(out, forKey: "helperLastLog")
+        }
     }
 
     func forget() { lastCheck = nil; running = false }
