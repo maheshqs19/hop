@@ -65,14 +65,20 @@ final class Handoff: NSObject {
         // Only over a debugging connection that's already up: checking never wakes the phone or changes its setup
         guard let top = await Mirror.phoneShell(phoneIP: ip, quick: true, ["dumpsys", "activity", "activities", "|", "grep", "-m1", "-E",
                                                                              "'topResumedActivity|mResumedActivity'"]),
-              let pkg = Self.package(in: top), let socket = Self.devtoolsSocket(for: pkg) else { return nil }
-        guard let port = await forward(socket, ip: ip) else { return nil }
-        guard let tabs = await Self.tabs(port: port) else { forwards[socket] = nil; return nil }
-        // Chrome lists every tab; the one in front is the visible one
-        for tab in tabs.prefix(6) {
-            if await Self.isVisible(tab.socket) { return tab.page }
+              let pkg = Self.package(in: top) else { return nil }
+        for socket in Self.devtoolsSockets(for: pkg) {
+            guard let port = await forward(socket, ip: ip) else { continue }
+            // Who's answering: forks can use Chrome's socket name, and with two browsers open it may be the other one
+            guard let answer = await Self.browserPackage(port: port) else { forwards[socket] = nil; continue }
+            if let owner = answer, owner != pkg { continue }
+            guard let tabs = await Self.tabs(port: port) else { forwards[socket] = nil; continue }
+            // The browser lists every tab; the one in front is the visible one
+            for tab in tabs.prefix(6) {
+                if await Self.isVisible(tab.socket) { return tab.page }
+            }
+            return tabs.first?.page
         }
-        return tabs.first?.page
+        return nil
     }
 
     private func forward(_ socket: String, ip: String?) async -> Int? {
@@ -158,13 +164,25 @@ final class Handoff: NSObject {
         return match.split(separator: " ").last.map { String($0.dropLast()) }
     }
 
-    /// Chrome (all channels) uses "chrome_devtools_remote"; other Chromium browsers name it after themselves.
-    private static func devtoolsSocket(for pkg: String) -> String? {
-        if ["com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary"].contains(pkg) { return "chrome_devtools_remote" }
-        if ["com.brave.browser", "com.microsoft.emmx", "com.vivaldi.browser", "com.kiwibrowser.browser", "org.chromium.chrome"].contains(pkg) {
-            return "\(pkg)_devtools_remote"
-        }
-        return nil
+    /// Where a Chromium browser's DevTools listen. Chrome (all channels) uses "chrome_devtools_remote"; forks either
+    /// name it after themselves or keep Chrome's name (Edge does), so they get both, checked by `browserPackage`.
+    private static func devtoolsSockets(for pkg: String) -> [String] {
+        if pkg == "com.android.chrome" || pkg.hasPrefix("com.chrome.") { return ["chrome_devtools_remote"] }
+        let forks = ["com.microsoft.emmx", "com.brave.browser", "com.vivaldi.browser", "com.kiwibrowser.browser",
+                     "org.chromium.chrome", "com.opera.browser", "com.sec.android.app.sbrowser"]
+        guard forks.contains(where: { pkg.hasPrefix($0) }) else { return [] }
+        return ["\(pkg)_devtools_remote", "chrome_devtools_remote"]
+    }
+
+    /// The Android package of the browser behind a forwarded DevTools port, from /json/version's "Android-Package".
+    /// nil: nothing answered. .some(nil): it answered without saying (accepted as the browser in front).
+    private static func browserPackage(port: Int) async -> String?? {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/json/version") else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 2
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return .some(json["Android-Package"] as? String)
     }
 
     private struct Tab { let page: Page; let socket: URL? }
