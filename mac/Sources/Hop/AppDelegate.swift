@@ -539,12 +539,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
                 let ok = await PhoneWebcam.stop(phoneIP: verifiedPhoneIP)
                 hud.show(ok ? "Webcam off" : "Unplug the phone to stop the webcam", style: .info, hideAfter: 3)
             } else {
-                switch await PhoneWebcam.start() {
+                switch await PhoneWebcam.start(phoneIP: verifiedPhoneIP) {
                 case .started:
                     webcamOn = true
                     hud.show("Phone is now a webcam. Pick it in FaceTime, Zoom or Teams", style: .done, hideAfter: 4)
                 case .needsCable: hud.show("Connect the phone with a USB cable first", style: .info, hideAfter: 3)
                 case .unsupported: hud.show("This phone doesn't offer webcam mode (Android 14+ needed)", style: .info, hideAfter: 4)
+                case .refused:
+                    hud.show("The phone didn't switch. On the phone, tap the USB notification and choose Webcam", style: .info, hideAfter: 6)
                 }
             }
             refresh()

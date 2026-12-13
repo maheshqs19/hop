@@ -41,15 +41,27 @@ final class PhoneAudio {
 /// preview on the phone, where you pick the front or back camera and zoom.
 @MainActor
 enum PhoneWebcam {
-    enum Outcome { case started, needsCable, unsupported }
+    enum Outcome { case started, needsCable, unsupported, refused }
 
-    static func start() async -> Outcome {
+    static func start(phoneIP: String?) async -> Outcome {
         guard let serial = await Mirror.usbSerial() else { return .needsCable }
-        let supported = await Mirror.adbRun(["-s", serial, "shell", "getprop", "ro.usb.uvc.enabled"])?
-            .trimmingCharacters(in: .whitespacesAndNewlines) == "true"
-        guard supported else { return .unsupported }
+        func shell(_ cmd: [String]) async -> String {
+            (await Mirror.adbRun(["-s", serial, "shell"] + cmd) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        // Android 14+ webcam mode is the system's DeviceAsWebcam service, switched on by the phone maker. Phones
+        // signal it differently, so either the flag or the service being installed counts.
+        let sdk = Int(await shell(["getprop", "ro.build.version.sdk"])) ?? 0
+        let flag = await shell(["getprop", "ro.usb.uvc.enabled"])
+        let service = await shell(["pm", "path", "com.android.DeviceAsWebcam"])
+        guard sdk >= 34, flag == "true" || service.contains("package:") else { return .unsupported }
         // The phone stops being a debugging device on USB while it's a webcam (wireless debugging still works)
-        _ = await Mirror.adbRun(["-s", serial, "shell", "svc", "usb", "setFunctions", "uvc"])
+        _ = await shell(["svc", "usb", "setFunctions", "uvc"])
+        // Check it took, over wireless debugging when that's up (USB debugging has just gone)
+        try? await Task.sleep(for: .seconds(2))
+        if let now = await Mirror.phoneShell(phoneIP: phoneIP, quick: true, ["svc", "usb", "getFunctions", "2>&1"]),
+           !now.isEmpty, !now.lowercased().contains("uvc") {
+            return .refused
+        }
         return .started
     }
 
