@@ -29,6 +29,8 @@ class Inbox(private val ctx: Context) {
     private var remaining = 0L
     /** An image from the Mac's clipboard, written to Hop's private cache and then put on the phone's clipboard. */
     private var clipFile: File? = null
+    /** An image to mark up, for the capture screen. */
+    private var markupFile: File? = null
 
     fun run(input: DataInputStream, crypto: SessionCrypto) {
         try {
@@ -39,7 +41,8 @@ class Inbox(private val ctx: Context) {
                 val msg = JSONObject(String(plain, 1, plain.size - 1))
                 when (msg.optString("t")) {
                     "text" -> text(msg.optString("text"))
-                    "file" -> startFile(msg.optString("name", "file"), msg.optLong("size"), msg.optBoolean("clip", false))
+                    "file" -> if (msg.optString("kind") == "markup-src") startMarkupSource(msg) else
+                        startFile(msg.optString("name", "file"), msg.optLong("size"), msg.optBoolean("clip", false))
                     // Universal clipboard from the Mac: quietly replaces the phone's clipboard
                     "clip" -> msg.optString("text").takeIf { it.isNotEmpty() }?.let {
                         ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Hop", it))
@@ -55,6 +58,11 @@ class Inbox(private val ctx: Context) {
                     // if allowed ("enable"), and say where it listens
                     "adb-wifi" -> HopLink.launch { AdbWifi.report(ctx, enable = msg.optBoolean("enable", false)) }
                     "media-cmd" -> MediaBridge.command(msg.optString("cmd"))
+                    "live-open" -> LiveBridge.open(ctx, msg.optString("key"))
+                    // Continuity Camera: the Mac announces a request, then opens the capture screen itself over adb,
+                    // or asks for a notification when it can't
+                    "capture-req" -> CaptureRequests.announce(msg.optString("req"), msg.optString("kind"))
+                    "capture-notify" -> CaptureRequests.notify(ctx, msg.optString("req"))
                     "dnd" -> DndBridge.set(msg.optBoolean("on"))
                     "sms-send" -> { val to = msg.optString("to"); val body = msg.optString("text"); HopLink.launch { SmsSender.send(ctx, to, body) } }
                     "photo-get" -> PhotoWatcher.sendPhoto(msg.optLong("id"))
@@ -81,7 +89,14 @@ class Inbox(private val ctx: Context) {
         Notify.show(ctx, if (isLink) "Link from Mac" else "Copied from Mac", text.take(200), tap)
     }
 
-    private fun startFile(rawName: String, size: Long, clip: Boolean = false) {
+    /** An image from the Mac to mark up: kept privately for the capture screen, which is waiting for it. */
+    private fun startMarkupSource(msg: JSONObject) {
+        val req = msg.optString("req").filter { it.isLetterOrDigit() || it == '-' }.take(40)
+        startFile(msg.optString("name", "image.png"), msg.optLong("size"), clip = false, privateTo = if (req.isEmpty()) null else
+            File(CaptureRequests.dir(ctx), "markup-$req." + msg.optString("name").substringAfterLast('.', "png").filter { it.isLetterOrDigit() }.take(5)))
+    }
+
+    private fun startFile(rawName: String, size: Long, clip: Boolean = false, privateTo: File? = null) {
         // A new file before the last one finished: drop the partial one
         fileOut?.close()
         fileOut = null
@@ -89,8 +104,17 @@ class Inbox(private val ctx: Context) {
         fileUri = null
         clipFile?.delete()
         clipFile = null
+        markupFile?.delete()
+        markupFile = null
         fileName = rawName.substringAfterLast('/')
         remaining = size
+        if (privateTo != null) {
+            if (size < 0 || size > 40L shl 20 || CaptureRequests.kind(privateTo.name.removePrefix("markup-").substringBeforeLast('.')) == null) return
+            markupFile = privateTo
+            fileOut = FileOutputStream(privateTo)
+            if (size == 0L) finishFile(null)
+            return
+        }
         if (clip) {
             // Copied on the Mac: goes on the clipboard, not into Downloads. Kept private to Hop, shared through the
             // clipboard only with the app you paste into
@@ -131,6 +155,7 @@ class Inbox(private val ctx: Context) {
     private fun finishFile(knownMime: String?) {
         fileOut?.close()
         fileOut = null
+        if (markupFile != null) { markupFile = null; return } // the capture screen picks it up
         clipFile?.let { f ->
             clipFile = null
             val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)

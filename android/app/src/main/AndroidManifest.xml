@@ -31,6 +31,8 @@
         tools:ignore="ProtectedPermissions" />
     <!-- Keeps the near-Mac signal and the "lying on the Mac" sensor running, with a quiet notification -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Keeps the phone awake for the few seconds the Hop helper needs to switch the hotspot on -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 
     <!-- To find the phone's hotspot settings when the Mac asks for the hotspot -->
@@ -84,6 +86,37 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:theme="@style/Theme.Hop.Overlay" />
+
+        <!-- Share → "Copy to Mac": an image or text straight onto the Mac's clipboard -->
+        <activity
+            android:name=".CopyToMacActivity"
+            android:exported="true"
+            android:label="Copy to Mac"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Hop.Overlay">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <!-- Answers from the Hop helper. Only senders holding DUMP (the shell, the system) may send these: no app can -->
+        <receiver
+            android:name=".HelperReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+
+        <!-- Continuity Camera: take a photo, scan, sketch or mark up for the Mac. Opened by the Mac (over USB or
+             wireless debugging) or from a notification; does nothing unless the Mac announced that exact request -->
+        <activity
+            android:name=".CaptureActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:launchMode="singleTask" />
 
         <!-- Images copied on the Mac, shared only through the clipboard with the app you paste into -->
         <provider

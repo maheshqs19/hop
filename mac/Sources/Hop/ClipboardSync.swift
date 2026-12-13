@@ -95,6 +95,12 @@ final class ClipboardSync {
         changeCount = pb.changeCount // our own change: don't send it back
     }
 
+    /// Text copied on the phone, delivered by the Hop helper over the encrypted link (no debugging connection needed).
+    func phoneClipboardText(_ text: String) {
+        guard enabled, !text.isEmpty, text.utf8.count < 100_000 else { return }
+        phoneCopied(text)
+    }
+
     private func phoneCopied(_ text: String) {
         guard text != lastSynced else { return }
         lastSynced = text

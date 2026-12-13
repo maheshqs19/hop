@@ -42,6 +42,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
     private let keyboard = KeyboardPanel()
     private let ringer = MacRinger()
     private let mediaKeys = PhoneMediaKeys()
+    private let phoneAudio = PhoneAudio()
+    private let messages = MessagesWindow()
+    private let live = LiveActivities()
+    private let continuity = ContinuityCamera()
+    private lazy var services = ServiceProvider(camera: continuity)
+    private let handoff = Handoff()
+    private let helper = PhoneHelper()
+    /** The phone is in USB webcam mode (switched on from Hop). */
+    private var webcamOn = false
     /** What's playing on the phone, as it last reported. */
     private var media: (title: String, artist: String, app: String, playing: Bool)?
     /** The phone's Do Not Disturb, as it last reported (nil: unknown). */
@@ -100,6 +109,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
         clipboard.sendOverLink = { [weak self] text in self?.server.sendJSON(["t": "clip", "text": text]) ?? false }
         clipboard.sendImageOverLink = { [weak self] url in self?.server.sendFile(url, extra: ["clip": true]) ?? false }
         mediaKeys.send = { [weak self] cmd in self?.server.sendJSON(["t": "media-cmd", "cmd": cmd]) }
+        phoneAudio.onChange = { [weak self] in self?.refresh() }
+        phoneAudio.onEnded = { [weak self] error in
+            if let error { self?.hud.show(error, style: .info, hideAfter: 3) }
+        }
+        messages.onChange = { [weak self] in self?.refresh() }
+        live.onOpen = { [weak self] key in self?.openLive(key) }
+        continuity.send = { [weak self] json in self?.server.sendJSON(json) ?? false }
+        continuity.sendFile = { [weak self] url, extra in self?.server.sendFile(url, extra: extra) ?? false }
+        continuity.phoneIP = { [weak self] in self?.verifiedPhoneIP }
+        continuity.phoneName = { [weak self] in self?.phoneName ?? "your phone" }
+        continuity.hud = hud
+        // Continuity Camera in other apps' Services menus (right-click, or the app menu → Services)
+        NSApp.servicesProvider = services
+        NSUpdateDynamicServices()
+        handoff.phoneIP = { [weak self] in self?.verifiedPhoneIP }
+        handoff.onChange = { [weak self] in self?.refresh() }
+        handoff.sendText = { [weak self] text in self?.server.sendJSON(["t": "text", "text": text]) ?? false }
+        helper.phoneIP = { [weak self] in self?.verifiedPhoneIP }
         camera.onChange = { [weak self] in self?.refresh() }
         camera.onShown = { [weak self] in self?.hud.show("Phone camera on", style: .done, hideAfter: 1.2) }
         camera.onFailed = { [weak self] in
@@ -155,95 +182,96 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
         let menu = NSMenu()
         var statusText = connected ? "Connected to \(phoneName!)" : "Phone not connected"
         if connected, let st = phoneStatus {
-            // e.g. "Connected to Galaxy S25 Ultra · 80% ⚡ · ▂▄▆_"
+            // e.g. "Connected to Pixel 9 · 80% ⚡ · ▂▄▆_"
             statusText += " · \(st.battery)%\(st.charging ? " ⚡" : "")"
             if st.signal >= 0 { statusText += " · " + String("▂▄▆█".prefix(max(1, st.signal))) + String(repeating: "_", count: max(0, 4 - max(1, st.signal))) }
         }
-        let status = NSMenuItem(title: statusText, action: nil, keyEquivalent: "")
-        status.isEnabled = false
-        menu.addItem(status)
-        if !connected {
-            let hint = NSMenuItem(title: "Open Hop on your phone, on the same Wi-Fi", action: nil, keyEquivalent: "")
-            hint.isEnabled = false
-            menu.addItem(hint)
-        }
+        menu.addItem(label(statusText))
+        if !connected { menu.addItem(label("Open Hop on your phone, on the same Wi-Fi")) }
         if !notificationsAllowed {
             menu.addItem(item("⚠︎ Turn On Notifications to See Codes…", #selector(openNotificationSettings), ""))
         }
-        menu.addItem(.separator())
-        let header = NSMenuItem(title: recentCodes.isEmpty ? "No codes yet" : "Recent codes (click to copy)", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
-        // Codes are only useful for a little while; don't keep them around
-        recentCodes.removeAll { Date().timeIntervalSince($0.at) > 3600 }
-        let ago = RelativeDateTimeFormatter()
-        for (i, c) in recentCodes.enumerated() {
-            let entry = item("\(c.code)   \(c.from) · \(ago.localizedString(for: c.at, relativeTo: Date()))", #selector(copyRecentCode(_:)), "")
-            entry.tag = i
-            menu.addItem(entry)
+
+        // Handoff: what you were just doing on the other device
+        if connected {
+            menu.addItem(.separator())
+            if let page = handoff.fromPhone {
+                let h = item("Continue on Mac: \(Self.clip(page.title, 38))", #selector(continueOnMac), "")
+                h.image = NSImage(systemSymbolName: "safari", accessibilityDescription: nil)
+                h.toolTip = page.url.absoluteString
+                menu.addItem(h)
+            }
+            let toPhone = item("Continue on Phone", #selector(continueOnPhone), "")
+            toPhone.image = NSImage(systemSymbolName: "iphone.and.arrow.forward", accessibilityDescription: nil)
+            toPhone.toolTip = "Opens the page in front in Safari, Chrome, Arc, Edge or Brave on your phone"
+            menu.addItem(toPhone)
         }
+
         menu.addItem(.separator())
         let showingPhone = mirror.isRunning && !mirror.isDock
-        menu.addItem(item(showingPhone ? "Hide Phone Screen" : "Show Phone Screen", #selector(toggleMirror), "m"))
-        menu.addItem(item(mirror.isDock ? "Close Dock Mode" : "Dock Mode", #selector(toggleDock), "d"))
-        menu.addItem(item(camera.isRunning ? "Close Phone Camera" : "Phone Camera", #selector(toggleCamera), ""))
-        menu.addItem(item(mirror.isRecording ? "Stop Recording Phone Screen" : "Record Phone Screen", #selector(toggleRecording), "",
-                          enabled: mirror.isShowing))
-        menu.addItem(item(keyboard.isOpen ? "Stop Typing on Phone" : "Type on Phone…", #selector(toggleKeyboard), "k"))
-        let nearToggle = item("Show Phone When It's Near", #selector(toggleNear), "")
-        nearToggle.state = nearEnabled ? .on : .off
-        menu.addItem(nearToggle)
-        nearItem = nil
-        if nearEnabled {
-            let status = NSMenuItem(title: nearStatus(), action: nil, keyEquivalent: "")
-            status.isEnabled = false
-            status.indentationLevel = 1
-            menu.addItem(status)
-            nearItem = status
-            let phone = item("Open the Phone", #selector(nearOpenPhone), "")
-            phone.state = nearOpensDock ? .off : .on
-            phone.indentationLevel = 1
-            menu.addItem(phone)
-            let dock = item("Open Dock Mode", #selector(nearOpenDock), "")
-            dock.state = nearOpensDock ? .on : .off
-            dock.indentationLevel = 1
-            menu.addItem(dock)
-            let cal = item("Calibrate Distance…", #selector(calibrate), "")
-            cal.indentationLevel = 1
-            menu.addItem(cal)
-            let lock = item("Lock Mac When Phone Leaves", #selector(toggleLockWhenAway), "")
-            lock.state = lockWhenAway ? .on : .off
-            lock.indentationLevel = 1
-            menu.addItem(lock)
+        menu.addItem(item(showingPhone ? "Hide Phone Screen" : "Show Phone Screen", #selector(toggleMirror), "m", symbol: "iphone"))
+        menu.addItem(item(mirror.isDock ? "Close Dock Mode" : "Dock Mode", #selector(toggleDock), "d", symbol: "macwindow"))
+        menu.addItem(item(messages.isOpen ? "Close Messages" : "Messages", #selector(toggleMessages), "", symbol: "message"))
+
+        // Codes: only while there are recent ones
+        recentCodes.removeAll { Date().timeIntervalSince($0.at) > 3600 }
+        if !recentCodes.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(label("Recent codes (click to copy)"))
+            let ago = RelativeDateTimeFormatter()
+            for (i, c) in recentCodes.enumerated() {
+                let entry = item("\(c.code)   \(c.from) · \(ago.localizedString(for: c.at, relativeTo: Date()))", #selector(copyRecentCode(_:)), "")
+                entry.tag = i
+                menu.addItem(entry)
+            }
         }
+
+        // Now playing on the phone
         if let m = media {
-            // What's playing on the phone, with play/pause and skip
             menu.addItem(.separator())
             let what = [m.title, m.artist].filter { !$0.isEmpty }.joined(separator: " — ")
-            let header = NSMenuItem(title: "\(m.playing ? "▶︎" : "❚❚") \(what.isEmpty ? m.app : what)", action: nil, keyEquivalent: "")
-            header.isEnabled = false
+            let header = label(Self.clip(what.isEmpty ? m.app : what, 44))
+            header.image = NSImage(systemSymbolName: m.playing ? "play.fill" : "pause.fill", accessibilityDescription: nil)
             header.toolTip = m.app
             menu.addItem(header)
-            menu.addItem(item(m.playing ? "Pause" : "Play", #selector(mediaToggle), ""))
-            menu.addItem(item("Next Track", #selector(mediaNext), ""))
-            menu.addItem(item("Previous Track", #selector(mediaPrevious), ""))
-            let keys = item("Media Keys Control Phone", #selector(toggleMediaKeys), "")
-            keys.state = mediaKeys.enabled ? .on : .off
-            menu.addItem(keys)
+            menu.addItem(item(m.playing ? "Pause" : "Play", #selector(mediaToggle), "", indent: 1))
+            menu.addItem(item("Next Track", #selector(mediaNext), "", indent: 1))
+            menu.addItem(item("Previous Track", #selector(mediaPrevious), "", indent: 1))
         }
+
         menu.addItem(.separator())
-        menu.addItem(item("Send File to Phone…", #selector(pickFile), "o", enabled: connected))
-        menu.addItem(item("Send Clipboard to Phone", #selector(sendClipboard), "v", enabled: connected))
-        let clip = item("Universal Clipboard", #selector(toggleClipboard), "")
-        clip.state = clipboard.enabled ? .on : .off
-        menu.addItem(clip)
-        menu.addItem(item(ringing ? "Stop Ringing Phone" : "Find My Phone", #selector(toggleRing), "", enabled: connected))
-        menu.addItem(item("Send Text Message…", #selector(composeSMS), "", enabled: connected))
-        let dnd = item("Phone Do Not Disturb", #selector(togglePhoneDND), "", enabled: connected && phoneDND != nil)
+        // Camera: Continuity Camera and the phone as a webcam
+        let cam = NSMenu()
+        cam.addItem(item(camera.isRunning ? "Close Phone Camera" : "Phone Camera Window", #selector(toggleCamera), "", symbol: "camera"))
+        cam.addItem(item(webcamOn ? "Stop Using Phone as Webcam" : "Use Phone as Webcam (USB)", #selector(toggleWebcam), "", symbol: "web.camera"))
+        cam.addItem(.separator())
+        cam.addItem(item("Take Photo", #selector(capturePhoto), "", enabled: connected && !continuity.isBusy, symbol: "camera.viewfinder"))
+        cam.addItem(item("Scan Document", #selector(captureScan), "", enabled: connected && !continuity.isBusy, symbol: "doc.viewfinder"))
+        cam.addItem(item("Add Sketch", #selector(captureSketch), "", enabled: connected && !continuity.isBusy, symbol: "pencil.tip.crop.circle"))
+        cam.addItem(.separator())
+        cam.addItem(label("Also in other apps: right-click → Services"))
+        menu.addItem(submenu("Camera", cam, symbol: "camera"))
+
+        // Phone: things to do with the phone
+        let phone = NSMenu()
+        phone.addItem(item(ringing ? "Stop Ringing Phone" : "Find My Phone", #selector(toggleRing), "", enabled: connected, symbol: "speaker.wave.3"))
+        phone.addItem(item("Send Text Message…", #selector(composeSMS), "", enabled: connected, symbol: "text.bubble"))
+        phone.addItem(item(keyboard.isOpen ? "Stop Typing on Phone" : "Type on Phone…", #selector(toggleKeyboard), "k", symbol: "keyboard"))
+        let audio = item("Play Phone Audio on Mac", #selector(togglePhoneAudio), "", symbol: "hifispeaker")
+        audio.state = phoneAudio.isOn ? .on : .off
+        phone.addItem(audio)
+        phone.addItem(item(mirror.isRecording ? "Stop Recording Phone Screen" : "Record Phone Screen", #selector(toggleRecording), "",
+                           enabled: mirror.isShowing, symbol: "record.circle"))
+        let dnd = item("Do Not Disturb", #selector(togglePhoneDND), "", enabled: connected && phoneDND != nil, symbol: "moon")
         dnd.state = phoneDND == true ? .on : .off
-        menu.addItem(dnd)
+        phone.addItem(dnd)
+        phone.addItem(item("Turn On Hotspot", #selector(askHotspot), "", symbol: "personalhotspot"))
+        phone.addItem(.separator())
+        phone.addItem(item("Send File to Phone…", #selector(pickFile), "o", enabled: connected, symbol: "doc"))
+        phone.addItem(item("Send Clipboard to Phone", #selector(sendClipboard), "", enabled: connected, symbol: "doc.on.clipboard"))
+        menu.addItem(submenu("Phone", phone, symbol: "iphone.gen3"))
+
         if connected, !recentPhotos.isEmpty {
-            let photos = NSMenuItem(title: "Recent Photos on Phone", action: nil, keyEquivalent: "")
             let sub = NSMenu()
             for p in recentPhotos {
                 let entry = item(p.name, #selector(photoClicked(_:)), "")
@@ -251,23 +279,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
                 entry.image = p.thumb
                 sub.addItem(entry)
             }
-            photos.submenu = sub
-            menu.addItem(photos)
+            menu.addItem(submenu("Recent Photos", sub, symbol: "photo.on.rectangle"))
         }
-        menu.addItem(item("Ask Phone for Hotspot", #selector(askHotspot), ""))
-        menu.addItem(.separator())
-        menu.addItem(item("Pair Phone…", #selector(showPairing), "p"))
-        menu.addItem(item("Open Received Files", #selector(openDownloads), ""))
+
+        // Settings
+        let settings = NSMenu()
+        let clip = item("Universal Clipboard", #selector(toggleClipboard), "")
+        clip.state = clipboard.enabled ? .on : .off
+        settings.addItem(clip)
+        let keys = item("Media Keys Control Phone", #selector(toggleMediaKeys), "")
+        keys.state = mediaKeys.enabled ? .on : .off
+        settings.addItem(keys)
+        settings.addItem(.separator())
+        let nearToggle = item("Show Phone When It's Near", #selector(toggleNear), "")
+        nearToggle.state = nearEnabled ? .on : .off
+        settings.addItem(nearToggle)
+        nearItem = nil
+        if nearEnabled {
+            let status = label(nearStatus())
+            status.indentationLevel = 1
+            settings.addItem(status)
+            nearItem = status
+            let openPhone = item("Open the Phone", #selector(nearOpenPhone), "", indent: 1)
+            openPhone.state = nearOpensDock ? .off : .on
+            settings.addItem(openPhone)
+            let openDock = item("Open Dock Mode", #selector(nearOpenDock), "", indent: 1)
+            openDock.state = nearOpensDock ? .on : .off
+            settings.addItem(openDock)
+            settings.addItem(item("Calibrate Distance…", #selector(calibrate), "", indent: 1))
+            let lock = item("Lock Mac When Phone Leaves", #selector(toggleLockWhenAway), "", indent: 1)
+            lock.state = lockWhenAway ? .on : .off
+            settings.addItem(lock)
+        }
+        settings.addItem(.separator())
+        settings.addItem(label(helper.running ? "Hop helper running on the phone" : "Hop helper not running (plug in by USB once)"))
+        settings.addItem(item("Pair Phone…", #selector(showPairing), ""))
+        settings.addItem(item("Open Received Files", #selector(openDownloads), ""))
+        menu.addItem(submenu("Settings", settings, symbol: "gearshape"))
+
         menu.addItem(.separator())
         menu.addItem(item("Quit Hop", #selector(NSApplication.terminate(_:)), "q"))
         statusItem.menu = menu
     }
 
-    private func item(_ title: String, _ action: Selector, _ key: String, enabled: Bool = true) -> NSMenuItem {
+    private func item(_ title: String, _ action: Selector, _ key: String, enabled: Bool = true, symbol: String? = nil,
+                      indent: Int = 0) -> NSMenuItem {
         let i = NSMenuItem(title: title, action: enabled ? action : nil, keyEquivalent: key)
         i.target = self
+        i.indentationLevel = indent
+        if let symbol { i.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
         return i
     }
+
+    /// A line of information in the menu (greyed out, not clickable).
+    private func label(_ title: String) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        i.isEnabled = false
+        return i
+    }
+
+    private func submenu(_ title: String, _ menu: NSMenu, symbol: String) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        i.submenu = menu
+        i.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        return i
+    }
+
+    private static func clip(_ s: String, _ n: Int) -> String { s.count > n ? String(s.prefix(n - 1)) + "…" : s }
 
     @objc private func toggleMirror() {
         if mirror.isRunning, !mirror.isDock { mirror.stop(); return }
@@ -395,13 +473,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
                 asked = near.requestHotspot()
             }
             if asked {
-                hud.show("Asked your phone for its hotspot. Tap the notification there", style: .info, hideAfter: 4)
+                hotspotRequested = true
+                // With the Hop helper on the phone, the hotspot just comes on; otherwise a notification there does it
+                hud.show(helper.running ? "Turning on \(phoneName ?? "your phone")'s hotspot…"
+                                        : "Asked your phone for its hotspot. Tap the notification there",
+                         style: helper.running ? .working : .info, hideAfter: helper.running ? 8 : 4)
+                // Join it as soon as it's up (macOS also joins known networks by itself)
+                for wait in [6.0, 8.0] {
+                    try? await Task.sleep(for: .seconds(wait))
+                    await HotspotJoin.join()
+                }
             } else {
                 hud.show("Turn on Bluetooth on this Mac first", style: .info, hideAfter: 3)
             }
             if !wasRunning {
                 try? await Task.sleep(for: .seconds(70))
                 if !nearEnabled { near.stop() }
+            }
+        }
+    }
+
+    // MARK: Continuity
+
+    @objc private func toggleMessages() {
+        if messages.isOpen { messages.close() } else { messages.show() }
+    }
+
+    @objc private func togglePhoneAudio() {
+        if phoneAudio.isOn { phoneAudio.stop(); return }
+        hud.show("Bringing your phone's sound to this Mac…", style: .working, hideAfter: 6)
+        Task {
+            do {
+                try await phoneAudio.start(phoneIP: verifiedPhoneIP)
+                hud.show("Phone sound plays on this Mac", style: .done, hideAfter: 1.5)
+            } catch Mirror.Failure.notInstalled {
+                hud.show("Needs adb: brew install android-platform-tools", style: .info, hideAfter: 5)
+            } catch {
+                hud.show("Can't reach the phone. Plug it in by USB once", style: .info, hideAfter: 5)
+            }
+        }
+    }
+
+    @objc private func toggleWebcam() {
+        Task {
+            if webcamOn {
+                webcamOn = false
+                let ok = await PhoneWebcam.stop(phoneIP: verifiedPhoneIP)
+                hud.show(ok ? "Webcam off" : "Unplug the phone to stop the webcam", style: .info, hideAfter: 3)
+            } else {
+                switch await PhoneWebcam.start() {
+                case .started:
+                    webcamOn = true
+                    hud.show("Phone is now a webcam. Pick it in FaceTime, Zoom or Teams", style: .done, hideAfter: 4)
+                case .needsCable: hud.show("Connect the phone with a USB cable first", style: .info, hideAfter: 3)
+                case .unsupported: hud.show("This phone doesn't offer webcam mode (Android 14+ needed)", style: .info, hideAfter: 4)
+                }
+            }
+            refresh()
+        }
+    }
+
+    @objc private func capturePhoto() { runCapture(.photo) }
+    @objc private func captureScan() { runCapture(.scan) }
+    @objc private func captureSketch() { runCapture(.sketch) }
+
+    /// From Hop's menu the result goes on the clipboard, ready to paste anywhere.
+    private func runCapture(_ kind: ContinuityCamera.Kind) {
+        Task {
+            guard let url = await continuity.capture(kind) else { return }
+            if ContinuityCamera.write(url, to: .general) {
+                hud.show("On the clipboard. Press ⌘V to paste", style: .done, hideAfter: 2)
+            }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    @objc private func continueOnMac() { handoff.openOnMac() }
+
+    @objc private func continueOnPhone() {
+        guard Handoff.frontBrowser != nil else {
+            hud.show("Open a page in Safari, Chrome, Arc, Edge or Brave first", style: .info, hideAfter: 3)
+            return
+        }
+        Task {
+            if await handoff.continueOnPhone() {
+                hud.show("Opened on \(phoneName ?? "your phone")", style: .done, hideAfter: 1.5)
+            } else {
+                hud.show("Couldn't read the page. Allow Hop in System Settings → Privacy & Security → Automation", style: .info, hideAfter: 5)
             }
         }
     }
@@ -548,7 +706,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
             pairWindow?.close()
             notify("Paired with \(name)", "Codes, links and files will now hop between your devices.")
         }
+        handoff.start()
+        // The helper (zero-tap hotspot, automatic clipboard) needs a debugging connection to start; checked at most
+        // every 10 minutes, a moment after connecting so it never slows the connection down
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            await helper.ensure()
+            refresh()
+        }
         refresh()
+    }
+
+    /// A Live Activity clicked in the menu bar: open it on the phone, shown in the phone window.
+    private func openLive(_ key: String) {
+        server.sendJSON(["t": "live-open", "key": key])
+        if !mirror.isRunning {
+            autoMirror = false
+            startMirror(dock: false)
+        } else {
+            mirror.focus()
+        }
     }
 
     /// Clicking a notification banner: the phone opens what it points to (the chat, the email…), and the
@@ -590,6 +767,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
         mediaKeys.update(active: false, title: "", artist: "", app: "", playing: false)
         phoneDND = nil
         recentPhotos = []
+        handoff.stop()
+        live.clear()
+        continuity.cancelAll()
         // Near-Mac features keep going: they use Bluetooth plus USB or wireless debugging, not this link
         phoneName = nil
         refresh()
@@ -811,7 +991,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
             // Find My Mac, from the phone. Run after this message is handled, so the link keeps going
             Task { @MainActor in self.ringer.ring() }
         case "adb":
-            WirelessDebug.shared.phoneReported(port: (json["port"] as? NSNumber)?.intValue, hotspot: json["hotspot"] as? Bool ?? false)
+            let onHotspot = json["hotspot"] as? Bool ?? false
+            WirelessDebug.shared.phoneReported(port: (json["port"] as? NSNumber)?.intValue, hotspot: onHotspot)
+            if onHotspot {
+                HotspotJoin.learn() // so next time the Mac can join the phone's hotspot by itself
+                if hotspotRequested { hotspotRequested = false; hud.show("Connected through \(phoneName ?? "your phone")'s hotspot", style: .done, hideAfter: 2) }
+            }
+        case "live":
+            live.update(json)
+        case "live-end":
+            if let key = json["key"] as? String { live.end(key) }
+        case "capture-cancel":
+            if let req = json["req"] as? String { continuity.cancelled(req: req) }
+        case "phone-clip":
+            // Copied on the phone, sent by the Hop helper (or Share → Copy to Mac)
+            if let text = json["text"] as? String { clipboard.phoneClipboardText(text) }
         case "near-calibrated":
             finishCalibration((json["ok"] as? Bool) == true ? (json["rssi"] as? NSNumber)?.intValue : nil)
         case "status":
@@ -848,7 +1042,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
 
     func fileStarted(name: String, size: Int64, info: [String: Any]) -> FileHandle? {
         receivingKind = info["kind"] as? String
+        receivingReq = info["req"] as? String
         receivingClip = info["clip"] as? Bool == true
+        // Copied on the phone and sent by itself (the Hop helper): only while Universal Clipboard is on
+        if receivingClip, info["auto"] as? Bool == true, !clipboard.enabled { return nil }
+        if receivingKind == "capture" {
+            // Continuity Camera: the photo, scan or sketch goes where it was asked for, not into Downloads
+            guard size >= 0, size < 60 << 20 else { return nil }
+            let ext = (name as NSString).pathExtension.isEmpty ? "jpg" : (name as NSString).pathExtension
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("hop-capture-\(UUID().uuidString.prefix(8)).\(ext)")
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+            receivingPaths[ObjectIdentifier(self)] = url
+            return try? FileHandle(forWritingTo: url)
+        }
         if receivingClip {
             // An image copied on the phone: it goes on the clipboard, not into Downloads
             guard size >= 0, size < 25 << 20 else { return nil }
@@ -878,15 +1084,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
     private var receivingPaths: [ObjectIdentifier: URL] = [:]
     private var receivingClip = false
     private var receivingKind: String?
+    private var receivingReq: String?
+    /** "Ask Phone for Hotspot" was used: say so when the Mac comes back through it. */
+    private var hotspotRequested = false
 
     func fileAborted(handle: FileHandle) {
         try? handle.close()
         if let url = receivingPaths.removeValue(forKey: ObjectIdentifier(self)) { try? FileManager.default.removeItem(at: url) }
+        if receivingKind == "capture", let req = receivingReq { continuity.cancelled(req: req) }
     }
 
     func fileFinished(name: String, handle: FileHandle) {
         try? handle.close()
         guard let url = receivingPaths.removeValue(forKey: ObjectIdentifier(self)) else { return }
+        if receivingKind == "capture" {
+            if let req = receivingReq { continuity.received(req: req, url: url) } else { try? FileManager.default.removeItem(at: url) }
+            return
+        }
         if receivingClip {
             clipboard.phoneCopiedImage(url)
             try? FileManager.default.removeItem(at: url)

@@ -55,13 +55,59 @@ final class Mirror {
 
     /// A connection to the phone (not started yet). `phoneIP` is the address of the phone's Hop
     /// connection, used when there's no cable.
-    static func openStream(phoneIP: String?, newDisplay: String? = nil, controlOnly: Bool = false, camera: String? = nil) async throws -> PhoneStream {
+    static func openStream(phoneIP: String?, newDisplay: String? = nil, controlOnly: Bool = false, camera: String? = nil,
+                           audioOnly: Bool = false) async throws -> PhoneStream {
         guard let jar = serverJar, let adb = adbPath else { throw Failure.notInstalled }
         // A background connection never changes the phone's debugging setup (and never makes the phone ask the user anything)
         let serial = try await findPhone(adb: adb, phoneIP: phoneIP, setUpWireless: !controlOnly)
         return PhoneStream(config: .init(serial: serial, adb: adb, serverJar: jar.path, serverVersion: jar.version,
                                          wireless: serial.contains(":"), newDisplay: newDisplay, controlOnly: controlOnly,
-                                         camera: camera))
+                                         camera: camera, audioOnly: audioOnly))
+    }
+
+    // MARK: commands on the phone
+
+    /// Runs a shell command on the phone over adb (USB, or wireless debugging at the address the Hop link vouches
+    /// for), without changing the phone's debugging setup. nil when the phone can't be reached that way.
+    /// With `quick`, only a connection that's already up is used (nothing is asked of the phone): for background checks.
+    /// With `wake`, the phone may switch wireless debugging on for it (as opening the phone window does).
+    @discardableResult
+    static func phoneShell(phoneIP: String?, quick: Bool = false, wake: Bool = false, _ args: [String]) async -> String? {
+        guard let adb = adbPath, let serial = await target(adb: adb, phoneIP: phoneIP, quick: quick, wake: wake) else { return nil }
+        return try? await run(adb, ["-s", serial, "shell"] + args)
+    }
+
+    private static func target(adb: String, phoneIP: String?, quick: Bool, wake: Bool = false) async -> String? {
+        if !quick { return try? await findPhone(adb: adb, phoneIP: phoneIP, setUpWireless: wake) }
+        guard let out = try? await run(adb, ["devices"]) else { return nil }
+        let devices = out.split(separator: "\n").dropFirst().compactMap { line -> String? in
+            let cols = line.split(separator: "\t")
+            return cols.count == 2 && cols[1] == "device" ? String(cols[0]) : nil
+        }
+        if let usb = devices.first(where: isUSB) { return usb }
+        guard let ip = phoneIP else { return nil }
+        return devices.first { $0.hasPrefix("\(ip):") }
+    }
+
+    /// The phone connected by USB cable, if any (webcam mode needs the cable).
+    static func usbSerial() async -> String? {
+        guard let adb = adbPath, let out = try? await run(adb, ["devices"]) else { return nil }
+        return out.split(separator: "\n").dropFirst().compactMap { line -> String? in
+            let cols = line.split(separator: "\t")
+            return cols.count == 2 && cols[1] == "device" ? String(cols[0]) : nil
+        }.first(where: isUSB)
+    }
+
+    /// Runs adb with these arguments for a phone found as above (e.g. to forward a port). nil when unreachable.
+    static func phoneADB(phoneIP: String?, quick: Bool = false, _ args: [String]) async -> String? {
+        guard let adb = adbPath, let serial = await target(adb: adb, phoneIP: phoneIP, quick: quick) else { return nil }
+        return try? await run(adb, ["-s", serial] + args)
+    }
+
+    /// adb itself, for commands aimed at a known serial.
+    static func adbRun(_ args: [String]) async -> String? {
+        guard let adb = adbPath else { return nil }
+        return try? await run(adb, args)
     }
 
     // MARK: recording

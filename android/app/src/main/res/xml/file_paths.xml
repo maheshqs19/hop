@@ -2,4 +2,6 @@
 <!-- Only images copied on the Mac (cache/clip) are ever shared, through the clipboard, with the app you paste into -->
 <paths>
     <cache-path name="clip" path="clip/" />
+    <!-- Photos taken for the Mac: the camera app writes here, then Hop sends it and deletes it -->
+    <cache-path name="capture" path="capture/" />
 </paths>

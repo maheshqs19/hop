@@ -196,6 +196,7 @@ object HopLink {
                 PhoneStatus.report(true)
                 NearScanner.announce()
                 MediaBridge.announce()
+                LiveBridge.announce(NotifBridge.listener)
                 DndBridge.report()
                 PhotoWatcher.announce()
                 AdbWifi.report(app, enable = false)
@@ -246,6 +247,9 @@ object HopLink {
     suspend fun sendOtp(code: String, from: String) = send { writeJson(JSONObject().put("t", "otp").put("code", code).put("from", from)) }
 
     suspend fun sendText(text: String) = send { writeJson(JSONObject().put("t", "text").put("text", text)) }
+
+    /** Sends a message, waiting briefly for the link if it's reconnecting. */
+    suspend fun sendJson(obj: JSONObject) = send { writeJson(obj) }
 
     /** [meta] adds fields to the file announcement: "clip" (put it on the Mac's clipboard), "kind" ("screenshot"/"photo"). */
     suspend fun sendFile(name: String, size: Long, mime: String, data: InputStream, meta: Map<String, Any> = emptyMap(),

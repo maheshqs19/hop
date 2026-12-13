@@ -96,6 +96,27 @@ settings (Android doesn't let apps switch the hotspot on).
 Over the scrcpy control socket the Mac also sends `RESET_VIDEO` (type 17) when a recording starts, for an immediate
 keyframe. The phone camera window uses scrcpy's `video_source=camera`.
 
+### Continuity (type 0)
+Phone -> Mac:
+- `{"t":"live","key":"…","app":"Maps","title":"…","text":"…","progress":0.4|-1,"category":"navigation","chrono":false,"countdown":false,"when":<ms>}`,
+  `{"t":"live-end","key":"…"}`: Live Activities (ongoing notifications with progress, a clock, or a live category).
+- `{"t":"capture-cancel","req":"…"}`; captures arrive as files with `"kind":"capture","req":"…"`.
+- `{"t":"phone-clip","text":"…"}`: text copied on the phone (from the Hop helper or Share → Copy to Mac); images come as
+  files with `"clip":true` (plus `"auto":true` from the helper, ignored while Universal Clipboard is off).
+
+Mac -> phone:
+- `{"t":"live-open","key":"…"}`
+- `{"t":"capture-req","req":"…","kind":"photo|scan|sketch|markup"}` announces a capture; the Mac then starts
+  `com.phonemod.hop/.CaptureActivity --es req … --es kind …` over adb, or sends `{"t":"capture-notify","req":"…"}`.
+  The activity refuses any request not announced in the last 5 minutes. Markup sends the image first as a file with
+  `"kind":"markup-src","req":"…"`.
+
+Hop helper (on the phone, started by the Mac over adb as `app_process … com.phonemod.hop.helper.HopHelper <folder>`,
+running as the shell user): reads one-line commands (`hotspot-on`, `hotspot-off`, `ping`) from
+`<Hop external files>/helper/cmd`, and answers with `am broadcast -n com.phonemod.hop/.HelperReceiver --es event
+ack|hello|hotspot|clip-text|clip-image …`. The receiver requires `android.permission.DUMP`, which the shell holds and
+apps can't. Tethering uses `TetheringManager.startTethering(TetheringRequest(TETHERING_WIFI), …)` as `com.android.shell`.
+
 ### 1.1
 Mac -> phone:
 - `{"t":"clip","text":"…"}`: universal clipboard (concealed/transient copies are never sent).

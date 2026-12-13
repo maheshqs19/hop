@@ -22,6 +22,7 @@ class HopApp : Application() {
         HopLink.init(this)
         Ringer.restoreIfInterrupted(this)
         PhotoWatcher.start(this)
+        Helper.dir(this) // the folder the Hop helper reads commands from
     }
 }
 
@@ -81,11 +82,15 @@ class OtpListener : NotificationListenerService() {
 
     override fun onInterruptionFilterChanged(interruptionFilter: Int) = DndBridge.report(this)
 
-    override fun onNotificationRemoved(sbn: StatusBarNotification) = NotifBridge.removed(this, sbn)
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        NotifBridge.removed(this, sbn)
+        LiveBridge.removed(sbn.key)
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName == packageName) return
         NotifBridge.posted(this, sbn)
+        LiveBridge.posted(this, sbn)
         val n = sbn.notification
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()

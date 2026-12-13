@@ -18,8 +18,13 @@ final class PhoneStream {
         var controlOnly = false
         /** "back" or "front": stream that camera instead of the screen (Android 12+). */
         var camera: String? = nil
-        /** Sound comes over USB only (raw audio is 1.5 Mbps), and never with the camera. */
-        var hasAudio: Bool { !wireless && !controlOnly && camera == nil }
+        /** Sound only, no picture or control: the phone's audio plays on the Mac (like AirPlay to Mac). */
+        var audioOnly = false
+        /// Sound comes with the phone screen and on its own, over USB or Wi-Fi (raw audio is 1.5 Mbps, small next to
+        /// the video); never with the camera or the quiet clipboard connection.
+        var hasAudio: Bool { !controlOnly && camera == nil }
+        var hasVideo: Bool { !controlOnly && !audioOnly }
+        var hasControl: Bool { !audioOnly }
 
         /// scrcpy 4.0 changed the video stream: the header lost its width and height, a "session" packet announces
         /// each new picture size, and the config flag moved from bit 63 to bit 62.
@@ -58,7 +63,8 @@ final class PhoneStream {
     private let controlQueue = DispatchQueue(label: "hop.control")
     private var format: CMVideoFormatDescription?
     private var stopped = false
-    private let player = PCMPlayer()
+    /** Over Wi-Fi, a short buffer smooths out the network's hiccups. */
+    private lazy var player = PCMPlayer(prerollMs: config.wireless ? 120 : 30)
 
     init(config: Config) { self.config = config }
 
@@ -68,13 +74,18 @@ final class PhoneStream {
         Thread.detachNewThread { [self] in
             do {
                 try connect()
-                if !config.controlOnly {
-                    Thread.detachNewThread { [self] in runVideo() }
-                    Thread.detachNewThread { [self] in runAudio() }
+                if config.hasVideo { Thread.detachNewThread { [self] in runVideo() } }
+                if config.hasAudio {
+                    Thread.detachNewThread { [self] in
+                        runAudio()
+                        if config.audioOnly { finish(stopped ? nil : "The phone stopped sharing its sound.") }
+                    }
                 }
-                Thread.detachNewThread { [self] in
-                    runControlReader()
-                    if config.controlOnly { finish(stopped ? nil : "The phone disconnected.") }
+                if config.hasControl {
+                    Thread.detachNewThread { [self] in
+                        runControlReader()
+                        if config.controlOnly { finish(stopped ? nil : "The phone disconnected.") }
+                    }
                 }
             } catch {
                 finish("Couldn't start the phone screen (\(error)).")
@@ -117,16 +128,18 @@ final class PhoneStream {
         let options: [String]
         if config.controlOnly {
             options = ["video=false", "audio=false", "stay_awake=false", "power_off_on_close=false"]
+        } else if config.audioOnly {
+            // The phone's sound moves to the Mac (Android 13+ stops playing it on the phone meanwhile)
+            options = ["video=false", "control=false", "audio_codec=raw", "stay_awake=false", "power_off_on_close=false"]
         } else if let facing = config.camera {
             // The phone's camera instead of its screen; the screen stays on and usable
             options = ["video_source=camera", "camera_facing=\(facing)", "max_size=1920", "max_fps=30",
                        "video_bit_rate=\(config.wireless ? 4_000_000 : 12_000_000)", "audio=false",
                        "stay_awake=false", "power_off_on_close=false"]
         } else {
-            // Over Wi-Fi (often shared and busy) a smaller, steadier stream feels faster than a sharp, stuttering one,
-            // and uncompressed sound alone is 1.5 Mbps, so it stays on the phone (which is right beside the Mac)
-            var o = ["video_bit_rate=\(config.wireless ? 2_500_000 : 16_000_000)", "max_fps=60"]
-            o += config.wireless ? ["audio=false"] : ["audio_codec=raw"]
+            // Over Wi-Fi (often shared and busy) a smaller, steadier stream feels faster than a sharp, stuttering one.
+            // Sound comes along both ways: uncompressed, so nothing has to decode it
+            var o = ["video_bit_rate=\(config.wireless ? 2_500_000 : 16_000_000)", "max_fps=60", "audio_codec=raw"]
             if let display = config.newDisplay {
                 o += ["new_display=\(display)", "max_size=\(config.wireless ? 1600 : 0)", "stay_awake=false", "power_off_on_close=false"]
             } else {
@@ -148,17 +161,17 @@ final class PhoneStream {
         for _ in 0..<100 where first == nil {
             if let s = try? BlockingSocket(port: port), (try? s.read(1)) != nil { first = s } else { Thread.sleep(forTimeInterval: 0.1) }
         }
-        guard let v = first else { throw StreamError.timeout }
-        if config.controlOnly {
-            // A single socket in this mode, which carries the device name first
-            control = v
-            deviceName = Self.name(try v.read(64))
-            return
-        }
-        video = v
-        if config.hasAudio { audio = try BlockingSocket(port: port) } // no sound socket over Wi-Fi or with the camera
-        control = try BlockingSocket(port: port)
-        deviceName = Self.name(try v.read(64))
+        guard let first else { throw StreamError.timeout }
+        // The server opens one socket per stream, in this order: video, audio, control. The first carries the
+        // device name once they're all connected
+        var sockets = [first]
+        let count = [config.hasVideo, config.hasAudio, config.hasControl].filter { $0 }.count
+        while sockets.count < count { sockets.append(try BlockingSocket(port: port)) }
+        deviceName = Self.name(try first.read(64))
+        var next = sockets.makeIterator()
+        if config.hasVideo { video = next.next() }
+        if config.hasAudio { audio = next.next() }
+        if config.hasControl { control = next.next() }
     }
 
     /// The 64-byte, zero-padded device name field.
@@ -482,12 +495,16 @@ final class PCMPlayer {
     private let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
     private var queued = 0
     private let lock = NSLock()
+    /** Sound collected before playing starts, so small network hiccups don't cause gaps. */
+    private let preroll: Int
+    private var playing = false
+
+    init(prerollMs: Int) { preroll = 48 * prerollMs }
 
     func start() {
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)
         try? engine.start()
-        node.play()
     }
 
     func stop() { node.stop(); engine.stop() }
@@ -498,7 +515,7 @@ final class PCMPlayer {
         lock.lock()
         let backlog = queued
         lock.unlock()
-        if backlog > 48_000 / 5 { return } // more than 200 ms behind: drop to catch up
+        if backlog > max(48_000 / 5, preroll * 2) { return } // too far behind: drop to catch up
         buffer.frameLength = AVAudioFrameCount(frames)
         let l = buffer.floatChannelData![0], r = buffer.floatChannelData![1]
         pcm.withUnsafeBytes { raw in
@@ -508,10 +525,11 @@ final class PCMPlayer {
                 r[i] = Float(Int16(littleEndian: s[2 * i + 1])) / 32768
             }
         }
-        lock.lock(); queued += frames; lock.unlock()
+        lock.lock(); queued += frames; let ready = !playing && queued >= preroll; if ready { playing = true }; lock.unlock()
         node.scheduleBuffer(buffer) { [weak self] in
             guard let self else { return }
             self.lock.lock(); self.queued -= frames; self.lock.unlock()
         }
+        if ready { node.play() }
     }
 }

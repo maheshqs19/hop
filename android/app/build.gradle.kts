@@ -44,4 +44,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // Document scanning for the Mac (Continuity Camera): Google's own scanner UI, models downloaded by Play services
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
 }

@@ -190,6 +190,19 @@ class MainActivity : ComponentActivity() {
                     "Send texts from Mac", "Write a new text message on your Mac (Hop menu → Send Text Message) and it's sent from this phone.",
                     done = SmsSender.allowed(this@MainActivity), action = "Allow",
                 ) { notifPermission.launch(Manifest.permission.SEND_SMS) }
+                // The Hop helper: started by the Mac over USB or wireless debugging; lets the hotspot come on with no
+                // taps and the clipboard reach the Mac by itself
+                var helperOk by remember { mutableStateOf(Helper.running) }
+                LaunchedEffect(Unit) {
+                    Helper.ping(this@MainActivity)
+                    kotlinx.coroutines.delay(2_500)
+                    helperOk = Helper.running
+                }
+                SetupRow(
+                    "Hop helper", if (helperOk) "Running: the hotspot comes on from the Mac with no taps, and what you copy reaches the Mac by itself."
+                        else "Plug the phone into your Mac once (USB debugging on). The Mac starts it; it runs until the phone restarts.",
+                    done = helperOk, action = "How",
+                ) { Toast.makeText(this@MainActivity, "Connect this phone to your Mac with a USB cable, with Hop open on the Mac", Toast.LENGTH_LONG).show() }
                 val nearOn = NearBeacon.allowed(this@MainActivity) && NearScanner.allowed(this@MainActivity)
                 SetupRow(
                     "Near your Mac", "Bring the phone close to your Mac and it appears on the Mac's screen. Uses a private Bluetooth signal only your Mac recognises.",
@@ -212,7 +225,9 @@ class MainActivity : ComponentActivity() {
             Tip("Links, text, photos, files", "Tap Share in any app → Send to Mac. Links open in your Mac's browser; files land in Downloads.")
             Tip("From the Mac", "Drag files onto Hop's menu-bar icon, or use its menu. They land in Downloads/Hop here.")
             Tip("Copy images", "Copy an image on the Mac and paste it here. To send one the other way, copy it and tap the Quick Settings tile.")
-            Tip("Hotspot", "On the Mac, choose Ask Phone for Hotspot: this phone shows a notification that opens hotspot settings. Needs Near your Mac.")
+            Tip("Hotspot", "On the Mac, choose Phone → Turn On Hotspot. With the Hop helper running it just comes on; otherwise tap the notification here. Needs Near your Mac.")
+            Tip("Continuity Camera", "On the Mac, right-click in Notes, Pages or Mail → Services → Take Photo, Scan Document or Add Sketch with Phone. The camera opens here by itself.")
+            Tip("Handoff", "Reading a page in Chrome here? A Safari icon appears in the Mac's menu bar: click it to continue there.")
             if (pairing != null) OutlinedButton(onClick = ::scan, Modifier.padding(top = 6.dp)) { Text("Pair again") }
             Spacer(Modifier.height(24.dp))
         }

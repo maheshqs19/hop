@@ -37,13 +37,19 @@ iPhone owners get AirDrop, auto-filled SMS codes and iPhone Mirroring for free. 
 | 🔋 **At a glance** | Battery, charging and signal in Hop's menu, plus recent codes and **Find My Phone**, which rings it at full volume even on silent. **Ring my Mac** on the phone does the reverse. |
 | 📸 **Screenshots & photos** | Take a screenshot on the phone and it lands in the Mac's Downloads. **Recent Photos on Phone** in Hop's menu shows the latest photos: click one to get it. |
 | 🖼 **Images on the clipboard** | Copy an image on the Mac and paste it on the phone. The other way: copy it on the phone and tap the Quick Settings tile. |
-| 📷 **Phone camera** | **Phone Camera** opens the phone's camera in a Mac window (great as a document camera, or in OBS), with **Take Photo** and **Switch Camera**. |
+| 📷 **Continuity Camera** | Right-click in Notes, Pages, Mail or TextEdit → **Services → Take Photo / Scan Document / Add Sketch with Phone**: the camera, Google's document scanner or a drawing canvas opens on the phone by itself, and the result lands at your cursor. **Mark Up Image on Phone** annotates a selected image. Also in Hop's **Camera** menu (result on the clipboard). |
+| 🎥 **Phone as webcam** | **Camera → Use Phone as Webcam (USB)** turns the phone into a real camera for FaceTime, Zoom and Teams (Android 14+ webcam mode). **Phone Camera Window** shows the camera in a window, with Take Photo. |
+| 🧭 **Handoff** | Reading a page in Chrome on the phone? A Safari icon appears in the menu bar: click to continue on the Mac. **Continue on Phone** sends the page open in Safari, Chrome, Arc, Edge or Brave to the phone. |
+| 💬 **Messages** | **Messages** opens your conversations (SMS, MMS and RCS) in a Mac window, using Google Messages for Web. Pair once with its QR code. |
+| 🔊 **Phone audio on Mac** | **Phone → Play Phone Audio on Mac** plays the phone's sound through the Mac, like AirPlay to Mac. The phone window has sound over Wi-Fi too now. |
+| 🚗 **Live Activities** | Navigation, deliveries and rides, downloads, timers and workouts on the phone appear in the Mac's menu bar while they're running. |
 | ⏺ **Record the screen** | **Record Phone Screen** saves an MP4 of the phone window to Movies, without re-encoding. |
 | 🎵 **Now playing** | What's playing on the phone shows in Hop's menu with play/pause and skip. Optionally the Mac's media keys control it. |
 | ⌨️ **Type on the phone** | **Type on Phone…** (⌘K) sends your Mac keyboard to the phone without opening its window. |
 | ✉️ **Texts and quiet** | **Send Text Message…** sends a new SMS from the phone. **Phone Do Not Disturb** switches it from the Mac. |
 | 🔒 **Lock when you leave** | **Lock Mac When Phone Leaves** locks the Mac a few seconds after you walk away with your phone. |
-| 📶 **Hotspot** | **Ask Phone for Hotspot** nudges the phone over Bluetooth; one tap on its notification opens hotspot settings. |
+| 📶 **Hotspot** | **Phone → Turn On Hotspot**: with the Hop helper running, the phone's hotspot just comes on and the Mac joins it; otherwise one tap on the phone's notification. |
+| 🛠 **Hop helper** | A tiny background program the Mac starts on the phone over USB or wireless debugging (as scrcpy and Shizuku do). It makes the hotspot zero-tap and sends what you copy on the phone (text and images) to the Mac by itself. It runs until the phone restarts; the Mac restarts it when it can. |
 
 ## How it works
 
@@ -179,7 +185,11 @@ PROTOCOL.md Wire protocol
 - The phone camera window isn't a system camera for Zoom or FaceTime: that needs a macOS camera extension, which needs a paid Apple developer account to sign. It needs Android 12+.
 - Screen recordings are video only, and end if the phone rotates (an MP4 can't change size midway).
 - **Ask Phone for Hotspot** can't switch the hotspot on by itself (Android doesn't allow apps to); it needs **Near your Mac** on the phone.
-- Images copied on the phone reach the Mac only through the tile (Android doesn't let apps read the clipboard in the background).
+- Without the Hop helper, images copied on the phone reach the Mac through the tile or Share → Copy to Mac (Android doesn't let apps read the clipboard in the background). Android shows a small "pasted from your clipboard" note when the helper reads a copy.
+- The helper stops when the phone restarts; it starts again the next time the Mac has a debugging connection (USB, or wireless debugging).
+- Messages uses Google Messages for Web, which relays through Google's servers; everything else in Hop stays on your local network.
+- Handoff works with Chrome and other Chromium browsers on the phone, while a debugging connection is up. Continue on Phone asks once for permission to read your browser's page (Automation).
+- Webcam mode needs the USB cable and a phone that offers Android's webcam mode (Pixel 6 and newer on Android 14+, and others).
 - **Media Keys Control Phone** sends the Mac's play/pause keys to the phone while it's playing, so turn it off if you also play music on the Mac.
 - The phone window's corner shape is matched to Galaxy and Pixel phones (by model name); others get the Galaxy look.
 

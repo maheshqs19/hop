@@ -39,6 +39,25 @@ an "island" at the notch. They work the same on external monitors and MacBook sc
 - Files: `ConnectHUD.swift` (rewritten; same API, so nothing else changed), `BannerCards.swift` (was `IslandCards.swift`).
 - Not updated: the project website (`docs/index.html`) and the promo video script (`promo/promo.swift`) still show the notch.
 
+## Continuity, closer to Apple's (latest batch)
+
+| Feature | How it works | Needs |
+|---|---|---|
+| Continuity Camera: photo, scan, sketch, markup | macOS **Services** (right-click / app menu) and Hop's Camera menu → phone opens the camera, ML Kit document scanner or a drawing canvas by itself (adb `am start`, or a one-tap notification) → result inserted at the cursor or on the clipboard | Connected; adb makes it hands-free |
+| Phone as webcam | `svc usb setFunctions uvc` (Android's own UVC webcam mode) | USB cable; Android 14 QPR1+ with webcam mode |
+| Handoff | Phone → Mac: Chrome's DevTools tab list over adb (passive check every 5 s while you use the Mac, only over an existing debugging connection), Safari icon in the menu bar. Mac → phone: AppleScript reads the front browser page, adb opens it on the phone (or a notification) | Debugging connection; Automation permission once |
+| Messages | Google Messages for Web in a WKWebView window, pairing kept; freed when closed | Phone online |
+| Phone audio on Mac | scrcpy audio-only stream (raw PCM, short pre-roll buffer) | USB or wireless debugging |
+| Sound over Wi-Fi | The phone window now carries raw audio over Wi-Fi too (1.5 Mbps), with a 120 ms buffer | — |
+| Live Activities | Ongoing notifications with progress, a clock, or a live category → a menu-bar item (ticks only while a clock shows) | Notification access |
+| Zero-tap hotspot | Hop helper calls Android's tethering service as the shell; the Mac joins via `networksetup` if it knows the network, else macOS auto-join | Hop helper running |
+| Automatic clipboard (images too) | Hop helper's clipboard listener → app → encrypted link | Hop helper running |
+| Copy to Mac | Share target putting an image or text on the Mac's clipboard | — |
+| Native menu | Sections that appear only when relevant (Handoff, codes, now playing); Camera, Phone, Recent Photos and Settings submenus; SF Symbols | — |
+
+New files: Mac `Continuity.swift`, `ContinuityCamera.swift`, `Handoff.swift`; Android `Capture.kt`, `Helper.kt`,
+`helper/HopHelper.kt`. New dependency: `play-services-mlkit-document-scanner:16.0.0`.
+
 ## New features
 
 | Feature | Mac | Phone | Needs |
@@ -99,3 +118,13 @@ New features:
 17. Ask Phone for Hotspot: the phone shows a notification that opens hotspot settings.
 18. Banners: on your monitor, check they appear top-right in Light and Dark mode; swipe one away; reply to a phone
     notification from its banner.
+19. Continuity Camera: in TextEdit (rich text), right-click → Services → Take Photo with Phone (if it's missing, enable
+    it in System Settings → Keyboard → Keyboard Shortcuts → Services). Try Scan Document (multi-page → PDF) and Add Sketch.
+20. Camera → Use Phone as Webcam (USB), then pick it in FaceTime. Stop it from the menu or by unplugging.
+21. Open a page in Chrome on the phone (with a debugging connection up): the Safari icon appears in the menu bar.
+    In Safari on the Mac, Hop menu → Continue on Phone.
+22. Messages: pair once with the QR code; close and reopen (should go straight to your chats).
+23. Phone → Play Phone Audio on Mac, play music on the phone. Open the phone window over Wi-Fi: sound should play.
+24. Start Google Maps navigation or a timer on the phone: it appears in the menu bar and disappears when it ends.
+25. Plug in by USB once: Settings shows "Hop helper running". Unplug, copy text and an image on the phone: both reach
+    the Mac. Phone → Turn On Hotspot with the Mac off Wi-Fi: the hotspot comes on and the Mac joins it.

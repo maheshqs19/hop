@@ -24,5 +24,38 @@
         </dict>
     </array>
     <key>NSBonjourServices</key><array><string>_hop._tcp</string></array>
+    <key>NSAppleEventsUsageDescription</key><string>Hop reads the page open in your browser when you choose Continue on Phone, so it can open there.</string>
+    <key>NSServices</key>
+    <array>
+        <dict>
+            <key>NSMenuItem</key><dict><key>default</key><string>Take Photo with Phone</string></dict>
+            <key>NSMessage</key><string>takePhoto</string>
+            <key>NSPortName</key><string>Hop</string>
+            <key>NSReturnTypes</key><array><string>public.png</string><string>public.tiff</string><string>NSTIFFPboardType</string></array>
+            <key>NSTimeout</key><string>200000</string>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key><dict><key>default</key><string>Scan Document with Phone</string></dict>
+            <key>NSMessage</key><string>scanDocument</string>
+            <key>NSPortName</key><string>Hop</string>
+            <key>NSReturnTypes</key><array><string>com.adobe.pdf</string><string>public.tiff</string><string>NSTIFFPboardType</string></array>
+            <key>NSTimeout</key><string>200000</string>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key><dict><key>default</key><string>Add Sketch from Phone</string></dict>
+            <key>NSMessage</key><string>addSketch</string>
+            <key>NSPortName</key><string>Hop</string>
+            <key>NSReturnTypes</key><array><string>public.png</string><string>public.tiff</string><string>NSTIFFPboardType</string></array>
+            <key>NSTimeout</key><string>200000</string>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key><dict><key>default</key><string>Mark Up Image on Phone</string></dict>
+            <key>NSMessage</key><string>markUpImage</string>
+            <key>NSPortName</key><string>Hop</string>
+            <key>NSSendTypes</key><array><string>public.png</string><string>public.tiff</string><string>NSTIFFPboardType</string></array>
+            <key>NSReturnTypes</key><array><string>public.png</string><string>public.tiff</string><string>NSTIFFPboardType</string></array>
+            <key>NSTimeout</key><string>200000</string>
+        </dict>
+    </array>
 </dict>
 </plist>
