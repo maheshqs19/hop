@@ -99,14 +99,12 @@ Download both from the **[latest release](../../releases/latest)**.
 
 > **"Harmful app blocked"?** Google Play Protect warns about any app from outside the Play Store that reads SMS and notifications, because code-stealing malware does the same. Hop's full source is in this repo, so you can check exactly what it does. Tap **More details → Install anyway**.
 >
-> In some countries Google blocks these installs with no override. Install over USB from your Mac instead: turn on **USB debugging**, plug in, and run `adb install Hop-android.apk` (`brew install android-platform-tools` gets you `adb`).
+> In some countries Google blocks these installs with no override. Install over USB from your Mac instead: turn on **USB debugging**, plug in, and run `adb install Hop-android.apk` (Hop's own copy is at `/Applications/Hop.app/Contents/Helpers/adb`).
 
 ### Phone on your Mac and dock mode
 These use Android's debugging bridge, so they need a one-time setup:
-1. Install adb on the Mac (Hop brings its own copy of scrcpy's phone-side server):
-   ```bash
-   brew install android-platform-tools
-   ```
+1. Nothing to install on the Mac: Hop.app brings its own adb and scrcpy's phone-side server. (A Hop.app you built
+   yourself without adb uses an installed one, e.g. `brew install android-platform-tools`.)
 2. On the phone, turn on **Developer options → USB debugging**. Plug the phone into the Mac and tick **Always allow from this computer**.
 3. Choose **Show Phone Screen** (⌘M). While the cable is in, Hop turns on Android's encrypted **Wireless debugging** and lets Hop on the phone switch it back on later. After that it works over Wi-Fi without the cable, even after the phone restarts or joins another Wi-Fi (while Hop on the phone is connected). The first time on each Wi-Fi network, the phone asks **"Allow wireless debugging on this network?"**: tap **Always allow**.
 4. On your phone's own hotspot, Wireless debugging can't run, so Hop uses the older unencrypted mode there instead. That link is private to your two devices; set it up with the cable while the Mac is on the hotspot.
@@ -127,10 +125,25 @@ These use Android's debugging bridge, so they need a one-time setup:
 
 ## Build from source
 
-**Mac:** requires Xcode 16 or later (or its command-line tools). The first build downloads the pinned scrcpy-server from scrcpy's GitHub release and checks its SHA-256.
+### On GitHub (nothing to install)
+Push to your fork and GitHub Actions builds both apps (`.github/workflows/`):
+- **Build Mac** and **Build Android** run when a push touches `mac/` or `android/`. Each run keeps its file on the
+  run's page, and pushes to `main` refresh the **dev-build** pre-release with `Hop-mac.zip` and `Hop-android.apk`.
+- **Release** (Actions → Release → Run workflow, type `1.3.0`) bumps both versions, tags, builds a universal Hop.app and
+  the signed APK, and publishes the release.
+- The APK is signed when the repository secrets `ANDROID_KEYSTORE_BASE64` (the keystore, base64) and
+  `ANDROID_KEYSTORE_PASSWORD` exist (key alias `hop`, CN=Hop). Keep the same key, or updates won't install over the app.
+
+Hop.app from these builds includes adb, so the Mac needs nothing else installed. Hop.app is ad-hoc signed: the first
+time, macOS blocks it. Open **System Settings → Privacy & Security** and click **Open Anyway** (or run
+`xattr -dr com.apple.quarantine /Applications/Hop.app` once).
+
+### On a Mac with developer tools
+**Mac:** requires Xcode 16 or later (or its command-line tools). The first build downloads the pinned scrcpy-server from scrcpy's GitHub release and checks its SHA-256. If an adb is installed (Android SDK or Homebrew), it is bundled too.
 ```bash
 cd mac
-./build.sh            # universal, ad-hoc signed build/Hop.app
+./build.sh                # universal, ad-hoc signed build/Hop.app
+ARCHS=arm64 ./build.sh    # Apple silicon only, faster
 open build/Hop.app
 ```
 
@@ -140,16 +153,7 @@ cd android
 ./gradlew installDebug       # onto a connected phone
 ./gradlew assembleRelease    # signed only if keystore.properties exists
 ```
-For signed release builds, create `android/keystore.properties` with the four keys `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. Never commit it.
-
-### Releasing
-One command on a Mac builds both apps, signs the APK, tags the commit and publishes the GitHub release with checksums:
-```bash
-./release.sh 1.0.2              # or add --dry-run to only build into dist/dry-run/
-```
-It needs Xcode, the Android SDK, a logged-in `gh`, and `android/keystore.properties` pointing at the release key.
-
-The same build can run on GitHub Actions (`.github/workflows/`), started by hand. It needs the repository secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`.
+For signed release builds, create `android/keystore.properties` with the four keys `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. Never commit it. `./release.sh 1.0.2` does a full release from a Mac with Xcode, the Android SDK and a logged-in `gh`.
 
 ### Project layout
 ```

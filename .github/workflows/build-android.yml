@@ -1,0 +1,69 @@
+# Builds the Android app on every push that touches it, on GitHub (nothing to install locally).
+# Signed with Hop's key when the ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD secrets exist, so each build
+# installs over the last one without losing the pairing. Without them you get a debug build whose key changes per run.
+name: Build Android
+
+on:
+  push:
+    paths: ["android/**", ".github/workflows/build-android.yml"]
+  pull_request:
+    paths: ["android/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Restore the signing key
+        id: key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::No signing secrets: building a debug APK that won't install over earlier builds"
+            echo "signed=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/hop-release.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=hop\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP/hop-release.jks" "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > android/keystore.properties
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - name: Build
+        working-directory: android
+        run: |
+          if [ "${{ steps.key.outputs.signed }}" = true ]; then
+            ./gradlew assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk ../Hop-android.apk
+          else
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../Hop-android.apk
+          fi
+      - name: Check the signature
+        if: steps.key.outputs.signed == 'true'
+        run: |
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          "$apksigner" verify --print-certs Hop-android.apk | grep "CN=Hop"
+      - if: always()
+        run: rm -f android/keystore.properties "$RUNNER_TEMP/hop-release.jks"
+      - uses: actions/upload-artifact@v4
+        with: { name: Hop-android, path: Hop-android.apk, retention-days: 14 }
+      - name: Refresh the dev-build pre-release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view dev-build >/dev/null 2>&1 || gh release create dev-build --prerelease --target "$GITHUB_SHA" \
+            --title "Latest build (main)" \
+            --notes "Rebuilt on every push to main: Hop-mac.zip (Apple silicon) and Hop-android.apk. Not a release." || true
+          gh release upload dev-build Hop-android.apk --clobber

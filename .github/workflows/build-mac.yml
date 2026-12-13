@@ -1,0 +1,44 @@
+# Builds Hop.app on every push that touches the Mac app. Nothing to install on your own Mac:
+#  - every run keeps Hop-mac.zip as a download on the run's page (Actions → Build Mac → the run → Artifacts)
+#  - pushes to main also refresh the "dev-build" pre-release, the easy place to download the latest build
+# Dev builds are Apple silicon only (half the build time); the Release workflow makes universal builds.
+name: Build Mac
+
+on:
+  push:
+    paths: ["mac/**", ".github/workflows/build-mac.yml"]
+  pull_request:
+    paths: ["mac/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: adb to bundle (from the runner's Android SDK)
+        run: |
+          [ -x "$ANDROID_HOME/platform-tools/adb" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" platform-tools >/dev/null
+          "$ANDROID_HOME/platform-tools/adb" version | head -2
+      - name: Build
+        run: ARCHS=arm64 BUNDLE_ADB=1 ./build.sh
+        working-directory: mac
+      - run: ditto -c -k --keepParent mac/build/Hop.app Hop-mac.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: Hop-mac, path: Hop-mac.zip, retention-days: 14 }
+      - name: Refresh the dev-build pre-release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view dev-build >/dev/null 2>&1 || gh release create dev-build --prerelease --target "$GITHUB_SHA" \
+            --title "Latest build (main)" \
+            --notes "Rebuilt on every push to main: Hop-mac.zip (Apple silicon) and Hop-android.apk. Not a release." || true
+          gh release upload dev-build Hop-mac.zip --clobber

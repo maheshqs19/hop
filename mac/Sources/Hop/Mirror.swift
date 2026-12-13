@@ -1,7 +1,7 @@
 import AppKit
 
-/// Shows the phone's screen in Hop's own phone-shaped window. Uses scrcpy's on-phone server (bundled in Hop.app,
-/// or Homebrew's) and adb. Prefers the USB cable; otherwise Android's encrypted wireless debugging, which only
+/// Shows the phone's screen in Hop's own phone-shaped window. Uses scrcpy's on-phone server and adb (both bundled in
+/// Hop.app, with Homebrew's as the fallback). Prefers the USB cable; otherwise Android's encrypted wireless debugging, which only
 /// accepts computers the phone has already approved for debugging.
 @MainActor
 final class Mirror {
@@ -10,9 +10,16 @@ final class Mirror {
         .first { FileManager.default.fileExists(atPath: "\($0)/bin/adb") || FileManager.default.fileExists(atPath: "\($0)/Cellar/scrcpy") }
         ?? "/opt/homebrew"
 
-    /// adb from Homebrew (`brew install android-platform-tools`, which `brew install scrcpy` also brings) or Android Studio's SDK
+    /// adb: the copy bundled in Hop.app (build.sh), else Homebrew's (`brew install android-platform-tools`) or Android
+    /// Studio's SDK. A Hop.app downloaded from GitHub carries the quarantine flag on everything inside it; once the user
+    /// has opened Hop, the bundled adb is cleared too, so macOS doesn't stop it when Hop runs it.
     private static let adbPath: String? = {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/adb").path
+        if FileManager.default.isExecutableFile(atPath: bundled) {
+            removexattr(bundled, "com.apple.quarantine", 0)
+            return bundled
+        }
         return ["/opt/homebrew/bin/adb", "/usr/local/bin/adb", "\(home)/Library/Android/sdk/platform-tools/adb"]
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }()

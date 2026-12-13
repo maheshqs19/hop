@@ -1,32 +1,58 @@
-# Builds the signed APK and the Mac app on GitHub for an existing version tag and publishes the release.
-# Releases are made locally with ./release.sh for now, so this only runs when started by hand
-# (Actions → Release → Run workflow, on a tag). The version in the tag must match both apps.
+# Makes a proper release entirely on GitHub: Actions → Release → Run workflow → type the version (e.g. 1.3.0).
+# It bumps both apps' versions on main, tags the commit, builds a universal Hop.app (with adb) and the signed APK,
+# and publishes the GitHub release with checksums. Needs the two ANDROID_KEYSTORE_* secrets.
 name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, like 1.3.0"
+        required: true
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  version:
+  bump:
     runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.bump.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-      - name: Tag matches the app versions
+        with: { ref: main, fetch-depth: 0 }
+      - name: Bump, commit and tag
+        id: bump
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
-          tag="${GITHUB_REF_NAME#v}"
-          android=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts)
-          mac=$(sed -n 's/.*CFBundleShortVersionString<\/key><string>\(.*\)<\/string>.*/\1/p' mac/Info.plist)
-          echo "tag=$tag android=$android mac=$mac"
-          [ "$tag" = "$android" ] && [ "$tag" = "$mac" ] || { echo "::error::Bump versionName and CFBundleShortVersionString to $tag first"; exit 1; }
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::Version must look like 1.3.0"; exit 1; }
+          git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null && { echo "::error::v$VERSION already exists"; exit 1; }
+          GRADLE=android/app/build.gradle.kts PLIST=mac/Info.plist
+          CODE=$(($(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' $GRADLE) + 1))
+          BUILD=$(($(sed -n 's/.*CFBundleVersion<\/key><string>\([0-9]*\)<.*/\1/p' $PLIST) + 1))
+          sed -i "s/versionCode = [0-9]*/versionCode = $CODE/; s/versionName = \"[^\"]*\"/versionName = \"$VERSION\"/" $GRADLE
+          sed -i "s#\(CFBundleShortVersionString</key><string>\)[^<]*#\1$VERSION#; s#\(CFBundleVersion</key><string>\)[^<]*#\1$BUILD#" $PLIST
+          grep -q "versionName = \"$VERSION\"" $GRADLE && grep -q "<string>$VERSION</string>" $PLIST \
+            || { echo "::error::Couldn't update the version numbers"; exit 1; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git commit -qam "Release $VERSION"
+          git tag "v$VERSION"
+          git push origin main "v$VERSION"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Hop $VERSION (Android build $CODE, Mac build $BUILD)"
 
   android:
-    needs: version
+    needs: bump
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with: { ref: "${{ needs.bump.outputs.tag }}" }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21" }
       - uses: gradle/actions/setup-gradle@v4
@@ -46,24 +72,28 @@ jobs:
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
           "$apksigner" verify --print-certs android/app/build/outputs/apk/release/app-release.apk | grep "CN=Hop"
           cp android/app/build/outputs/apk/release/app-release.apk Hop-android.apk
-      - uses: actions/upload-artifact@v4
-        with: { name: android, path: Hop-android.apk }
       - if: always()
         run: rm -f android/keystore.properties "$RUNNER_TEMP/hop-release.jks"
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: Hop-android.apk }
 
   mac:
-    needs: version
+    needs: bump
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - run: ./build.sh
+        with: { ref: "${{ needs.bump.outputs.tag }}" }
+      - name: adb to bundle (from the runner's Android SDK)
+        run: |
+          [ -x "$ANDROID_HOME/platform-tools/adb" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" platform-tools >/dev/null
+      - run: BUNDLE_ADB=1 ./build.sh
         working-directory: mac
       - run: ditto -c -k --keepParent mac/build/Hop.app Hop-mac.zip
       - uses: actions/upload-artifact@v4
         with: { name: mac, path: Hop-mac.zip }
 
   publish:
-    needs: [android, mac]
+    needs: [bump, android, mac]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -72,10 +102,11 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.bump.outputs.tag }}
         run: |
-          cat > notes.md <<'NOTES'
-          **Install:** download `Hop-mac.zip` (macOS 14+) and `Hop-android.apk` (Android 12+). See the [README](https://github.com/Mr-vero/hop#install).
+          cat > notes.md <<NOTES
+          **Install:** download \`Hop-mac.zip\` (macOS 14+, universal, adb included) and \`Hop-android.apk\` (Android 12+).
           Built and signed by GitHub Actions from this tag's source.
           NOTES
-          gh release create "$GITHUB_REF_NAME" Hop-mac.zip Hop-android.apk SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --title "Hop ${GITHUB_REF_NAME#v}" --notes-file notes.md --generate-notes
+          gh release create "$TAG" Hop-mac.zip Hop-android.apk SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --title "Hop ${TAG#v}" --notes-file notes.md --generate-notes

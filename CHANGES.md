@@ -1,7 +1,7 @@
 # Changes from Hop 1.1.0
 
 Two batches: **security and robustness** (first), then **new features** (below). Update **both** apps together
-(see "Mixed versions"). Before releasing, bump the version (`./release.sh 1.3.0` does both apps).
+(see "Mixed versions"). Before releasing, bump the version: Actions → Release → Run workflow with `1.3.0` does both apps (or `./release.sh 1.3.0` on a Mac with Xcode).
 
 ## Security
 - **Forward secrecy on the Hop link.** Each connection now does a one-off P-256 key exchange (CryptoKit on the Mac,
@@ -85,6 +85,15 @@ camera extension), switching the hotspot on by itself (Android forbids it), phon
   an old app on either side is refused for that pairing. Re-pair to undo.
 - The phone window over Wi-Fi needs both apps updated (the Mac no longer falls back to unencrypted adb on normal Wi-Fi).
 
+## Builds on GitHub only (no developer tools on the Mac)
+- **Build Mac** / **Build Android** workflows run on pushes that touch each app (Apple silicon only for dev builds,
+  half the time), keep the file on the run's page, and refresh a rolling **dev-build** pre-release from `main`.
+- **Release** runs from the Actions page with a version number: bumps both apps, tags, builds universal + signed, publishes.
+- **adb bundled in Hop.app** (`Contents/Helpers/adb`, from the build machine's Android SDK). Hop prefers it, clears
+  its download quarantine flag on first use, and falls back to an installed adb. The Mac needs nothing but Hop.app.
+- `mac/build.sh`: `ARCHS=arm64` for a single-architecture build, `BUNDLE_ADB=1` to require adb.
+- `CLAUDE.md` tells Claude Code how to build and fix through Actions and which design rules to keep.
+
 ## Not verified here
 Neither app could be compiled in the environment where these changes were written (no Xcode or Android SDK); expect a
 few small compile fixes. All source files pass a bracket-balance check. The
@@ -92,7 +101,8 @@ key exchange was tested for interoperability: a Java port of the phone code agai
 25 handshakes, with invalid public keys rejected. The bundled server download and checksum check were tested. Please
 build and run through this checklist:
 
-1. `cd mac && ./build.sh` and `cd android && ./gradlew installDebug`; fix any compile errors.
+1. Push to GitHub and let **Build Mac** and **Build Android** run; fix any compile errors (see `CLAUDE.md`). Install
+   `Hop-mac.zip` and `Hop-android.apk` from the **dev-build** pre-release.
 2. Pair, then check the Hop link connects. On the Mac, `defaults read com.phonemod.hop | grep requireV2` should list
    your pairing after the first connection.
 3. Plug in USB, press ⌘M, and check the phone window appears (this tests the scrcpy 5.1 stream format).

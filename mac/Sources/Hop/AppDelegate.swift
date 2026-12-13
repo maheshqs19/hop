@@ -378,7 +378,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
             do {
                 try await mirror.start(phoneIP: verifiedPhoneIP, title: phoneName ?? "Phone", dock: dock)
             } catch Mirror.Failure.notInstalled {
-                hud.show("Needs adb: brew install android-platform-tools", style: .info, hideAfter: 5)
+                hud.show("This Hop build has no adb. Use a build from GitHub Actions", style: .info, hideAfter: 5)
             } catch {
                 connectFailed()
             }
@@ -401,7 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
             do {
                 try await camera.start(phoneIP: verifiedPhoneIP, title: phoneName ?? "Phone")
             } catch Mirror.Failure.notInstalled {
-                hud.show("Needs adb: brew install android-platform-tools", style: .info, hideAfter: 5)
+                hud.show("This Hop build has no adb. Use a build from GitHub Actions", style: .info, hideAfter: 5)
             } catch {
                 hud.show("Can't reach the phone. Plug it in by USB once", style: .info, hideAfter: 5)
             }
@@ -507,7 +507,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
                 try await phoneAudio.start(phoneIP: verifiedPhoneIP)
                 hud.show("Phone sound plays on this Mac", style: .done, hideAfter: 1.5)
             } catch Mirror.Failure.notInstalled {
-                hud.show("Needs adb: brew install android-platform-tools", style: .info, hideAfter: 5)
+                hud.show("This Hop build has no adb. Use a build from GitHub Actions", style: .info, hideAfter: 5)
             } catch {
                 hud.show("Can't reach the phone. Plug it in by USB once", style: .info, hideAfter: 5)
             }
