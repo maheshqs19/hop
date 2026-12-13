@@ -120,7 +120,8 @@ object HopHelper {
     // MARK: system context
 
     /// A context for the system services, presenting itself as the shell (like scrcpy's FakeContext).
-    @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
+    /// BlockedPrivateApi is an app-side rule: this code runs under app_process as the shell, where it doesn't apply.
+    @SuppressLint("PrivateApi", "DiscouragedPrivateApi", "BlockedPrivateApi")
     private object SystemContext {
         lateinit var fake: Context
 
