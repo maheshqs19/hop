@@ -54,12 +54,19 @@ final class FrameDecoder {
     }
 
     /// The latest picture as a JPEG, or nil before the first one has been decoded.
-    func snapshotJPEG() -> Data? {
+    /// The latest picture as a JPEG, turned clockwise by `rotation` degrees (0, 90, 180 or 270) to stand upright.
+    func snapshotJPEG(rotation: Int = 0) -> Data? {
         lock.lock()
         let buffer = latest
         lock.unlock()
         guard let buffer else { return nil }
-        let image = CIImage(cvPixelBuffer: buffer)
+        var image = CIImage(cvPixelBuffer: buffer)
+        switch rotation {
+        case 90: image = image.oriented(.right)
+        case 180: image = image.oriented(.down)
+        case 270: image = image.oriented(.left)
+        default: break
+        }
         guard let cg = CIContext().createCGImage(image, from: image.extent) else { return nil }
         return NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.92])
     }

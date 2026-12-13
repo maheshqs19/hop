@@ -62,6 +62,8 @@ class Inbox(private val ctx: Context) {
                     // Continuity Camera: the Mac announces a request, then opens the capture screen itself over adb,
                     // or asks for a notification when it can't
                     "capture-req" -> CaptureRequests.announce(msg.optString("req"), msg.optString("kind"))
+                    // The Mac's phone camera window is open: report how the phone is held so it can keep the picture upright
+                    "cam-orient" -> if (msg.optBoolean("on")) CameraOrientation.start(ctx, msg.optString("facing")) else CameraOrientation.stop()
                     "capture-notify" -> CaptureRequests.notify(ctx, msg.optString("req"))
                     "dnd" -> DndBridge.set(msg.optBoolean("on"))
                     "sms-send" -> { val to = msg.optString("to"); val body = msg.optString("text"); HopLink.launch { SmsSender.send(ctx, to, body) } }

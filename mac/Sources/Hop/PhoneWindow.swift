@@ -8,7 +8,7 @@ import QuartzCore
 @MainActor
 final class PhoneWindow: NSWindow {
     private let frameView: PhoneFrameView
-    private let stream: PhoneStream
+    private var stream: PhoneStream
     /** The connection behind this window (e.g. to record it). */
     var phoneStream: PhoneStream { stream }
     let isDock: Bool
@@ -30,6 +30,8 @@ final class PhoneWindow: NSWindow {
     private var dockAspect: CGFloat = 0
     /** An app to bring up once the picture is live. */
     private var pendingApp: String?
+    /** Camera window: the other camera is connecting; the last picture stays up, blurred, until its first frame. */
+    private var switchingCamera = false
 
     /// Opens an app on the phone (now if the picture is live, otherwise as soon as it is).
     func startApp(_ package: String) {
@@ -64,6 +66,15 @@ final class PhoneWindow: NSWindow {
             collectionBehavior = [.fullScreenNone]
         }
 
+        wire(stream)
+        frameView.onTakePhoto = { [weak self] in self?.onTakePhoto() }
+        if camera { addCameraButtons() }
+        fit(animated: false)
+        center()
+    }
+
+    /// Shows this connection's pictures in the window.
+    private func wire(_ stream: PhoneStream) {
         stream.onFormat = { [weak self] desc, size in
             guard let self else { return }
             frameView.setVideo(size: size, format: desc)
@@ -72,24 +83,46 @@ final class PhoneWindow: NSWindow {
         stream.onFrame = { [weak self] sample in
             guard let self else { return }
             frameView.show(sample)
+            if switchingCamera { switchingCamera = false; frameView.setSwitching(false) }
             if !presented {
                 present()
-                if let app = pendingApp { pendingApp = nil; stream.startApp(app) }
+                if let app = pendingApp { pendingApp = nil; self.stream.startApp(app) }
             }
             // Like iPhone Mirroring: the phone goes dark while you use it from the Mac (⌘O toggles).
             // Dock mode runs on its own display, so the phone stays usable there.
-            if !isDock, !darkenedOnce { darkenedOnce = true; stream.setDisplay(on: false) }
+            if !isDock, !darkenedOnce { darkenedOnce = true; self.stream.setDisplay(on: false) }
         }
-        if !camera {
+        if !isCamera {
             stream.onClipboard = { text in
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
             }
         }
-        frameView.onTakePhoto = { [weak self] in self?.onTakePhoto() }
-        if camera { addCameraButtons() }
-        fit(animated: false)
-        center()
+    }
+
+    /// Camera window: blur the last picture and let go of the camera, so the other one can open.
+    func beginCameraSwitch() {
+        switchingCamera = true
+        frameView.setSwitching(true)
+        let old = stream
+        old.onFrame = { _ in }
+        old.onFormat = { _, _ in }
+        old.onEnded = { _ in }
+        old.decoder = nil
+        old.stop()
+    }
+
+    /// Camera window: the other camera's connection, shown in this same window.
+    func attachCameraStream(_ new: PhoneStream) {
+        stream = new
+        frameView.use(new)
+        wire(new)
+    }
+
+    /// Camera window: turn the picture (clockwise degrees) so it stands upright, and mirror it for the front camera.
+    func setCameraRotation(_ degrees: Int, mirror: Bool) {
+        guard frameView.setRotation(degrees, mirror: mirror) else { return }
+        fit(animated: presented)
     }
 
     /// Take Photo and Switch Camera, at the right of the camera window's title bar.
@@ -189,6 +222,20 @@ final class PhoneWindow: NSWindow {
             guard v != dockAspect, !styleMask.contains(.fullScreen) else { return }
             dockAspect = v
             contentAspectRatio = NSSize(width: v, height: 1)
+            if isCamera, presented {
+                // The phone turned or the camera changed: same size and place, new shape
+                let old = frame
+                let content = contentRect(forFrameRect: old)
+                let long = max(content.width, content.height)
+                var w = v >= 1 ? long : long * v, h = v >= 1 ? long / v : long
+                if w > visible.width * 0.9 { w = visible.width * 0.9; h = w / v }
+                if h > visible.height * 0.9 { h = visible.height * 0.9; w = h * v }
+                var f = frameRect(forContentRect: NSRect(x: 0, y: 0, width: w, height: h))
+                f.origin.x = max(visible.minX, min(old.midX - f.width / 2, visible.maxX - f.width))
+                f.origin.y = max(visible.minY, min(old.midY - f.height / 2, visible.maxY - f.height))
+                setFrame(f, display: true, animate: animated)
+                return
+            }
             var w = visible.width * 0.85, h = w / v
             if h > visible.height * 0.85 { h = visible.height * 0.85; w = h * v }
             setContentSize(NSSize(width: w, height: h))
@@ -227,7 +274,7 @@ enum PhoneShape {
 }
 
 final class PhoneFrameView: NSView {
-    private let stream: PhoneStream
+    private var stream: PhoneStream
     /** False in dock mode: no device or toolbar, the picture fills the window. */
     private let bezel: Bool
     private let device = CALayer()
@@ -235,6 +282,12 @@ final class PhoneFrameView: NSView {
     private let display = AVSampleBufferDisplayLayer()
     private let toolbar = ToolbarView()
     private var videoSize = CGSize(width: 1080, height: 2340)
+    /** Camera window: clockwise turn of the picture, and mirrored (front camera). */
+    private var rotation = 0
+    private var mirrored = false
+    /** Camera window: blurs the last picture while the other camera connects. */
+    private let switchBlur = NSVisualEffectView()
+    private let switchSpinner = NSProgressIndicator()
     private var hideToolbar: Task<Void, Never>?
     var zoom: CGFloat = 1
     var onClose: () -> Void = {}
@@ -279,6 +332,16 @@ final class PhoneFrameView: NSView {
             case .recents: stream.key(187)
             }
         }
+        switchBlur.blendingMode = .withinWindow
+        switchBlur.material = .fullScreenUI
+        switchBlur.state = .active
+        switchBlur.alphaValue = 0
+        switchBlur.isHidden = true
+        switchSpinner.style = .spinning
+        switchSpinner.controlSize = .regular
+        switchSpinner.isDisplayedWhenStopped = false
+        switchBlur.addSubview(switchSpinner)
+        addSubview(switchBlur)
         addSubview(toolbar)
         registerForDraggedTypes([.fileURL])
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
@@ -293,7 +356,41 @@ final class PhoneFrameView: NSView {
 
     // MARK: geometry
 
-    var videoAspect: CGFloat { videoSize.width / videoSize.height }
+    var videoAspect: CGFloat {
+        rotation % 180 == 0 ? videoSize.width / videoSize.height : videoSize.height / videoSize.width
+    }
+
+    func use(_ stream: PhoneStream) { self.stream = stream }
+
+    /// Turns the picture clockwise by `degrees` and mirrors it if asked; false if nothing changed.
+    @discardableResult
+    func setRotation(_ degrees: Int, mirror: Bool) -> Bool {
+        let d = ((degrees % 360) + 360) % 360
+        guard d != rotation || mirror != mirrored else { return false }
+        rotation = d
+        mirrored = mirror
+        needsLayout = true
+        return true
+    }
+
+    /// Blurs the picture (with a spinner) while the camera switches, and clears it when the new picture arrives.
+    func setSwitching(_ on: Bool) {
+        if on {
+            switchBlur.isHidden = false
+            switchSpinner.startAnimation(nil)
+        }
+        let blur = switchBlur, spinner = switchSpinner
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = on ? 0.15 : 0.35
+            blur.animator().alphaValue = on ? 1 : 0
+        }, completionHandler: {
+            Task { @MainActor in
+                guard !on, blur.alphaValue == 0 else { return }
+                blur.isHidden = true
+                spinner.stopAnimation(nil)
+            }
+        })
+    }
 
     /// Bezel width and screen corner radius for a screen of this size.
     private func bezelWidth(_ short: CGFloat) -> CGFloat { max(6, short * 0.022) }
@@ -333,7 +430,16 @@ final class PhoneFrameView: NSView {
         let r = bezel ? screenRadius(short) : 0
         screen.frame = s
         screen.cornerRadius = r
-        display.frame = CGRect(origin: .zero, size: s.size)
+        // The picture is turned inside the screen area (camera window); otherwise it just fills it
+        let turned = rotation % 180 != 0
+        display.bounds = CGRect(origin: .zero, size: turned ? CGSize(width: s.height, height: s.width) : s.size)
+        display.position = CGPoint(x: s.width / 2, y: s.height / 2)
+        var turn = CGAffineTransform(rotationAngle: CGFloat(rotation) * .pi / 180) // clockwise: this view is flipped
+        if mirrored { turn = turn.concatenating(CGAffineTransform(scaleX: -1, y: 1)) }
+        display.setAffineTransform(turn)
+        switchBlur.frame = s
+        let spin = switchSpinner.fittingSize
+        switchSpinner.frame = CGRect(x: (s.width - spin.width) / 2, y: (s.height - spin.height) / 2, width: spin.width, height: spin.height)
         let d = deviceRect
         device.frame = d
         device.cornerRadius = r + bezelWidth(short)

@@ -132,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
         handoff.sendText = { [weak self] text in self?.server.sendJSON(["t": "text", "text": text]) ?? false }
         helper.phoneIP = { [weak self] in self?.verifiedPhoneIP }
         camera.onChange = { [weak self] in self?.refresh() }
+        camera.send = { [weak self] json in _ = self?.server.sendJSON(json) }
         camera.onShown = { [weak self] in self?.hud.show("Phone camera on", style: .done, hideAfter: 1.2) }
         camera.onFailed = { [weak self] in
             self?.hud.show("Couldn't open the camera. Needs Android 12+ and USB or wireless debugging", style: .info, hideAfter: 5)
@@ -1031,6 +1032,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
             live.update(json)
         case "live-end":
             if let key = json["key"] as? String { live.end(key) }
+        case "cam-rotation":
+            // How the phone is held while the camera window is open
+            camera.setRotation((json["deg"] as? NSNumber)?.intValue ?? 0, mirror: json["mirror"] as? Bool ?? false)
         case "capture-cancel":
             if let req = json["req"] as? String { continuity.cancelled(req: req) }
         case "phone-clip":

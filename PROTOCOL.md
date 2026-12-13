@@ -127,3 +127,10 @@ Mac -> phone:
 Tokens are `HMAC-SHA256(pairingKey, label || window_u64be [|| flag_u8])`, truncated, with `window = unix_time / 300`; receivers accept the current window ±1.
 - Mac advertises service `6B0F1E53-8D3A-4C7B-9E21-5A4F3C2D1B0E` with local name `"H" + hex(token("hop-mac"))[0..6]`. The phone requires the full name.
 - Phone advertises (non-connectable, no service ID, no name) manufacturer data `0xFFFF` + `token("hop-near", flag)[0..6]`, flag 1 near, 2 away, absent when it isn't judging. The Mac only uses the flag to close the phone window; opening requires the `near` link message.
+
+### Phone camera window orientation
+- Mac → phone `{"t":"cam-orient","on":true,"facing":"back"|"front"}` while the Mac's phone camera window is open
+  (sent again after switching cameras), and `{"t":"cam-orient","on":false}` when it closes.
+- Phone → Mac `{"t":"cam-rotation","deg":0|90|180|270,"mirror":bool}`: the clockwise turn the raw camera picture
+  needs to stand upright (worked out like `CaptureRequest.JPEG_ORIENTATION` from the sensor orientation and how the
+  phone is held), sent at start and whenever it changes. `mirror` is true for the front camera (preview only).

@@ -94,6 +94,14 @@ camera extension), switching the hotspot on by itself (Android forbids it), phon
 - `mac/build.sh`: `ARCHS=arm64` for a single-architecture build, `BUNDLE_ADB=1` to require adb.
 - `CLAUDE.md` tells Claude Code how to build and fix through Actions and which design rules to keep.
 
+## Phone camera window: upright picture, switch in place
+- The picture now stands upright however you hold the phone: while the window is open the phone reports how it's
+  held (motion sensor, off otherwise) and the Mac turns the picture; saved photos are turned too. The front camera is
+  mirrored like a selfie preview (photos aren't).
+- Switch Camera keeps the window: the last picture blurs while the other camera connects, then the new one fades in.
+- Continuity Camera: the phone waits for the Mac's request if the capture screen opens first (it used to close
+  silently, so nothing seemed to happen).
+
 ## Not verified here
 Neither app could be compiled in the environment where these changes were written (no Xcode or Android SDK); expect a
 few small compile fixes. All source files pass a bracket-balance check. The
