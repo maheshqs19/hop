@@ -20,7 +20,9 @@ permissions:
 
 jobs:
   mac:
-    runs-on: macos-26
+    # Intel runners build the Apple-silicon (and universal) app too. GitHub's arm64 macOS pool (macos-26 / macos-15)
+    # was short of capacity in Dec 2026 and left jobs unpicked; switch back to macos-26 when that's over.
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

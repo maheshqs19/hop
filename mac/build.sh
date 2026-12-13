@@ -45,6 +45,14 @@ cp ThirdParty/scrcpy-LICENSE.txt "$APP/Contents/Resources/scrcpy-LICENSE.txt"
 if [ -n "$ADB_SRC" ]; then
   mkdir -p "$APP/Contents/Helpers"
   cp -L "$ADB_SRC" "$APP/Contents/Helpers/adb" && chmod 755 "$APP/Contents/Helpers/adb"
+  # It must run natively on every architecture the app is built for (no Rosetta on an Apple-silicon Mac)
+  for a in $ARCHS; do
+    lipo "$APP/Contents/Helpers/adb" -verify_arch "$a" 2>/dev/null || {
+      echo "adb at $ADB_SRC has no $a slice ($(lipo -archs "$ADB_SRC" 2>/dev/null)); not bundling it" >&2
+      [ "$BUNDLE_ADB" = 1 ] && exit 1; rm -rf "$APP/Contents/Helpers"; ADB_SRC=""; break; }
+  done
+fi
+if [ -n "$ADB_SRC" ]; then
   ADB_DIR=$(dirname "$(readlink -f "$ADB_SRC" 2>/dev/null || echo "$ADB_SRC")")
   [ -f "$ADB_DIR/NOTICE.txt" ] && cp "$ADB_DIR/NOTICE.txt" "$APP/Contents/Resources/adb-NOTICE.txt"
   # Keep Google's own signature if it has one; nested code only needs a valid signature for the app's seal
