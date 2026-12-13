@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.provider.Telephony
 import android.service.notification.NotificationListenerService
@@ -23,6 +24,14 @@ class HopApp : Application() {
         Ringer.restoreIfInterrupted(this)
         PhotoWatcher.start(this)
         Helper.dir(this) // the folder the Hop helper reads commands from
+        // Waking or unlocking the phone is when the user expects the Mac to be there: reconnect now rather than at
+        // the end of a retry gap that can have grown to minutes overnight (Do Not Disturb, Doze)
+        androidx.core.content.ContextCompat.registerReceiver(this, object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (HopLink.state.value !is LinkState.Connected) HopLink.poke()
+            }
+        }, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) },
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED) // system broadcasts still arrive
     }
 }
 
@@ -80,7 +89,11 @@ class OtpListener : NotificationListenerService() {
         MediaBridge.stop()
     }
 
-    override fun onInterruptionFilterChanged(interruptionFilter: Int) = DndBridge.report(this)
+    override fun onInterruptionFilterChanged(interruptionFilter: Int) {
+        DndBridge.report(this)
+        // Do Not Disturb ending is another moment to get the link back straight away
+        if (HopLink.state.value !is LinkState.Connected) HopLink.poke()
+    }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         NotifBridge.removed(this, sbn)

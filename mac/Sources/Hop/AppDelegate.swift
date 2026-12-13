@@ -399,7 +399,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
         // Retries while the phone stays near shouldn't flash the same message every 10 seconds
         if toldFailure, autoMirror { hud.hide(); return }
         toldFailure = true
-        hud.show("Can't reach the phone. Plug it in by USB once", style: .info, hideAfter: 5)
+        // Over Wi-Fi Hop only uses the address the Hop link vouches for, so with the link down the cause is the link
+        if phoneName == nil {
+            hud.show("Your phone isn't connected. Unlock it and check Hop is open on it", style: .info, hideAfter: 5)
+        } else {
+            hud.show("Can't reach the phone. Plug it in by USB once", style: .info, hideAfter: 5)
+        }
     }
 
     // MARK: new phone features
