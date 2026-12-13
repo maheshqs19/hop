@@ -73,6 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
         checkNotificationPermission(ask: true)
+        // After an update, don't let an adb server from the old build block Wi-Fi mirroring
+        Task { await Mirror.freshServerAfterUpdate() }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         // Files dragged onto the menu-bar icon go to the phone

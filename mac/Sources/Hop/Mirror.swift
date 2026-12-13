@@ -283,9 +283,33 @@ final class Mirror {
     }
 
     private static func connect(adb: String, _ target: String) async -> Bool {
-        let out = (try? await run(adb, ["connect", target])) ?? ""
+        var out = (try? await run(adb, ["connect", target])) ?? ""
+        // macOS's local network privacy judges adb's background server as the app that started it. A server left
+        // over from an earlier Hop build is refused ("No route to host") even though Hop is allowed, so start a
+        // fresh one from this Hop and try once more.
+        if out.contains("No route to host"), !restartedServer {
+            restartedServer = true
+            _ = try? await run(adb, ["kill-server"])
+            _ = try? await run(adb, ["start-server"])
+            out = (try? await run(adb, ["connect", target])) ?? ""
+        }
         // "connected to …" or "already connected to …"; failures say "failed to connect" or "cannot connect"
         return out.contains("connected to")
+    }
+    private static var restartedServer = false
+
+    /// At launch: if this is a different Hop build (or location) from the one that last ran, stop any adb server
+    /// the old one left running, so the next one starts under this build's local network permission.
+    static func freshServerAfterUpdate() async {
+        guard let adb = adbPath, adb.hasPrefix(Bundle.main.bundlePath) else { return }
+        let exe = Bundle.main.executablePath ?? ""
+        let modified = (try? FileManager.default.attributesOfItem(atPath: exe)[.modificationDate] as? Date)?
+            .timeIntervalSince1970 ?? 0
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        let identity = "\(exe)|\(build)|\(Int(modified))"
+        guard UserDefaults.standard.string(forKey: "adbServerOwner") != identity else { return }
+        _ = try? await run(adb, ["kill-server"])
+        UserDefaults.standard.set(identity, forKey: "adbServerOwner")
     }
 
     /// Wireless debugging's port for this address from adb's own mDNS discovery, e.g.
