@@ -325,7 +325,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Serv
         menu.addItem(submenu("Settings", settings, symbol: "gearshape"))
 
         menu.addItem(.separator())
-        menu.addItem(item("Quit Hop", #selector(NSApplication.terminate(_:)), "q"))
+        // terminate(_:) belongs to NSApplication, so it must be the target (with Hop as target macOS greys it out)
+        let quit = item("Quit Hop", #selector(NSApplication.terminate(_:)), "q")
+        quit.target = NSApp
+        menu.addItem(quit)
         statusItem.menu = menu
     }
 
